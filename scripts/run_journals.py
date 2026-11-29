@@ -7,7 +7,6 @@ import json
 import os
 import sys
 import time
-import re
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -42,6 +41,7 @@ def internal(path, payload):
         # Only fixed operational codes may enter public Actions logs.
         known={'Workflow non autorisé.':'workflow_claims','Identité automatique requise.':'identity_missing',
                'Signature invalide.':'signature_invalid','Identité invalide.':'identity_invalid'}
+        safe_code='provider_error'
         try:
             raw=exc.read(8192).decode('utf-8','replace')
             error=json.loads(raw)
@@ -49,14 +49,9 @@ def internal(path, payload):
             safe_code=stable.get(error.get('code'),'provider_error')
             code=known.get(error.get('error'),safe_code)
         except Exception:
-            # Only a short HTML title from a failed empty claim can identify
-            # an infrastructure refusal; never log bodies, prompts or headers.
+            # Proxy error pages may contain personal text. Only literal codes enter logs.
             code='response_unavailable'
-            if path=='/claim':
-                title=re.search(r'<title[^>]*>([^<]{0,100})</title>',raw if 'raw' in locals() else '',re.I)
-                if title:
-                    code+='_'+re.sub(r'[^a-zA-Z0-9_-]','_',title.group(1))[:100]
-        raise TransportFailure('worker_http_'+str(exc.code)+'_'+code,locals().get('safe_code','provider_error')) from None
+        raise TransportFailure('worker_http_'+str(exc.code)+'_'+code,safe_code) from None
 
 
 def proxy(job, payload):

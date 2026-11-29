@@ -22,6 +22,18 @@ class PipelineTests(unittest.TestCase):
 
 
 
+    def test_worker_transport_errors_only_report_fixed_codes(self):
+        for body,expected in (
+            (b'<title>Fictive private profile</title>','response_unavailable'),
+            (b'{"error":"Fictive private profile"}','provider_error'),
+            (b'{"code":"lease_expired"}','lease_expired'),
+        ):
+            with self.subTest(expected=expected):
+                error=runner.urllib.error.HTTPError('https://example.invalid',503,'error',{},io.BytesIO(body))
+                with patch.dict(runner.os.environ,{'ACTIONS_ID_TOKEN_REQUEST_URL':'https://example.invalid/token','ACTIONS_ID_TOKEN_REQUEST_TOKEN':'fixture'}),patch.object(runner.urllib.request,'urlopen',side_effect=[io.BytesIO(b'{"value":"fixture"}'),error]),self.assertRaises(runner.TransportFailure) as result:
+                    runner.internal('/claim',{})
+                self.assertEqual(str(result.exception),'worker_http_503_'+expected)
+
     def test_runner_reports_only_safe_stage_and_sends_supported_failure_code(self):
         calls=[]
         def internal(path,payload):

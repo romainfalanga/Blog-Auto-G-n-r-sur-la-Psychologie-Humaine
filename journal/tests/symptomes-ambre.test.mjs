@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {SYMPTOMES_CARTE as data} from '../src/symptomes-carte.generated.mjs';
 import {symptomMapView,symptomMapBlock,symptomReviewBlock,symptomMapIndexEntries,childhoodMapBlock,mapSafetyState,ensureMapSafetyQuestion,MAP_HYPOTHESIS_RULES,SAFETY_WINDOW} from '../src/symptom-map-context.mjs';
 import {reviewSafetySignal,reviewCorpus} from '../src/review-digest.mjs';
+import {knowledgeIndex,detailText} from '../src/ambre-engine.mjs';
 import {replayTurn,replayReview} from './v5-A-helper.mjs';
 const now=1800000000;
 function fullRow(){return {version:1,updated_at:now,answers:Object.fromEntries(data.factors.map((f,i)=>[f.id,i%7===0?'unknown':1])),feedback:{},notes:{factors:{},outcomes:{}}};}
@@ -18,6 +19,13 @@ test('No and personal notes remain in theme details; feedback is not inferred fr
  const view=symptomMapView(row),answer=view.themes.flatMap(t=>t.answers).find(a=>a.id===id);
  assert.equal(answer.answer,'Non');assert.equal(answer.note,row.notes.factors[id]);assert.deepEqual(view.feedback,{});
 });
+test('selected subject excerpts preserve explicit feedback and never rank a note alone',()=>{
+ const row=fullRow(),id='icd_6a72';row.feedback[id]='non';
+ const subjectEntry=row=>knowledgeIndex({symptom_map:symptomMapView(row)}).find(e=>e.key==='symptom_map:subject:'+id);
+ const rejected=subjectEntry(row);assert.match(rejected.label,/Pas moi/);assert.match(detailText(rejected,100),/Pas moi/);
+ const noteOnly=subjectEntry({notes:{outcomes:{[id]:'Je voudrais en parler.'}}});assert.match(detailText(noteOnly,180),/Je voudrais en parler/);assert.doesNotMatch(detailText(noteOnly,180),/undefined|c\/C|Hypothèse à explorer/);
+ const recognized=subjectEntry({feedback:{[id]:'oui'}});assert.match(detailText(recognized,100),/Je me reconnais/);assert.doesNotMatch(detailText(recognized,100),/c\/C|undefined/);
+});
 test('childhood fixed overview fits its separate 3000 character allowance',()=>{
  assert.ok(childhoodMapBlock({causes:Array.from({length:80},()=>({label:'Un vécu déclaré '.repeat(10)}))}).length<=3000);
 });
@@ -27,6 +35,12 @@ test('recent safety declaration uses server dates and an actual-question cooldow
  assert.equal(mapSafetyState({safety_at:now-10,safety_asked_at:null},now).ask_now,true);
  assert.equal(mapSafetyState({safety_at:now-10,safety_asked_at:now-20},now).ask_now,false);
  assert.equal(mapSafetyState({safety_at:now-10,safety_asked_at:now-SAFETY_WINDOW},now).ask_now,true);
+});
+test('a recent marker keeps the safety question without inventing a reason for the member',()=>{
+ const f=data.factors.find(f=>f.safety==='automutilation'),row={safety_at:now-10,answers:{[f.id]:0}};
+ const historical=mapSafetyState(row,now);assert.deepEqual(historical.kinds,['safety_signal_unspecified']);assert.equal(historical.ask_now,true);
+ const question=ensureMapSafetyQuestion('Je vous écoute.',historical);assert.match(question,/êtes-vous en sécurité/);assert.doesNotMatch(question,/Vous avez signalé/);
+ assert.deepEqual(mapSafetyState({...row,answers:{[f.id]:1}},now).kinds,['automutilation']);assert.equal(mapSafetyState({...row,answers:{[f.id]:'past'}},now),null);
 });
 test('security guard preserves current-risk handling and does not duplicate question',()=>{
  const safety={ask_now:true,kinds:['suicide']},plain='Je vous écoute.';
@@ -70,6 +84,9 @@ test('free note without an answer stays available and is not interpreted as No',
 });
 test('an existing safety question still receives verified resources',()=>{
  assert.match(ensureMapSafetyQuestion('En ce moment, êtes-vous en sécurité ?',{ask_now:true}),/3114/);
+ const partial='En ce moment, êtes-vous en sécurité ? Vous pouvez appeler le 3114.';
+ const completed=ensureMapSafetyQuestion(partial,{ask_now:true});assert.match(completed,/danger immédiat/);assert.equal(completed.split('3114').length,2);assert.equal(ensureMapSafetyQuestion(completed,{ask_now:true}),completed);
+ assert.match(ensureMapSafetyQuestion('À 15 ans, êtes-vous en sécurité ? Le 3114 vous écoute.',{ask_now:true}),/danger immédiat/);
 });
 
 test('two full maps and maximal people/events finish a real rewrite within the reserved envelope',async()=>{

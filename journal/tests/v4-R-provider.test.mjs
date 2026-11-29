@@ -109,3 +109,48 @@ test('F21: a cooling analysis model switches small calls to the configured fallb
  s.tick(61);primaryDown=false;await say(s,'a','fallback_2','Une autre journée.');
  assert.equal(calls.filter(c=>c.purpose==='ambre_analysis').at(-1).model,'openai/gpt-5-nano');
 });
+
+test('an enabled daily cap requires its ledger, while disabled service limits need no ledger', async t => {
+ const s = setup({env: {DAILY_PROVIDER_TOKEN_CAP: '100000'}});
+ t.after(() => s.raw.close());
+ await s.ready('a');
+ s.raw.exec('ALTER TABLE provider_global_budget RENAME TO uninstalled_budget');
+ const calls = provider(t, () => 'Réponse simulée');
+ const request = () => s.chat.generateText(s.env, {userId: 'a', purpose: 'memory', system: 'Test', user: 'Données fictives'});
+ await assert.rejects(request(), {code: 'daily_cap'});
+ assert.equal((await s.call('/api/chat')).access.reason, 'daily_cap');
+ assert.equal(calls.length, 0);
+ s.env.DAILY_PROVIDER_TOKEN_CAP = '0';
+ await request();
+ assert.equal(calls.length, 1);
+});
+
+for (const pipeline of ['ambre', 'portrait']) {
+ test('a refusal after Paris midnight refunds the ' + pipeline + ' reservation on its original date', async t => {
+  const s = setup({env: {DAILY_PROVIDER_TOKEN_CAP: '100000'}});
+  t.after(() => s.raw.close());
+  await s.ready('a');
+  s.setClock(Date.parse('2026-11-16T22:59:59Z') / 1000);
+  const calls = provider(t, () => {
+   s.tick(2);
+   s.raw.prepare("INSERT INTO provider_global_budget(day,reserved_tokens,calls) VALUES('2026-11-17',5000,2)").run();
+   return refused(429, '30', {limit_source: 'openrouter_key_limit'});
+  });
+  let request;
+  if (pipeline === 'ambre') {
+   request = () => s.chat.generateText(s.env, {userId: 'a', purpose: 'memory', system: 'Test', user: 'Données fictives'});
+  } else {
+   s.raw.prepare("UPDATE profiles SET self_data=json_set(self_data, '$.self_description', 'Présentation fictive') WHERE user_id='a'").run();
+   const version = s.raw.prepare("SELECT version FROM profiles WHERE user_id='a'").get().version;
+   s.raw.prepare("INSERT INTO journal_jobs(id,user_id,kind,source_version,memory_version,status,lease_token,lease_until) VALUES('portrait-midnight','a','portrait',?,1,'running','lease',?)").run(version, s.now()+120);
+   request = () => s.personal.proxyJobLLM(s.env, 'portrait-midnight', {lease_token:'lease', source_version:version, memory_version:1, system_prompt:'Test', user_prompt:'Données fictives', max_tokens:128});
+  }
+  await assert.rejects(request(), {code: pipeline === 'ambre' ? 'stage_deferred' : 'provider_cooldown'});
+  assert.equal(calls.length, 1);
+  await assert.rejects(request(), {code: pipeline === 'ambre' ? 'stage_deferred' : 'provider_cooldown'});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(s.raw.prepare('SELECT day,reserved_tokens,calls FROM provider_global_budget ORDER BY day').all().map(row => ({...row})), [
+   {day:'2026-11-16', reserved_tokens:0, calls:0}, {day:'2026-11-17', reserved_tokens:5000, calls:2}
+  ]);
+ });
+}

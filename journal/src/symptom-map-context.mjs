@@ -5,18 +5,26 @@ import {HYPOTHESIS_RULE} from './psychology-framework.mjs';
 const parse=(x,f={})=>{if(x&&typeof x==='object')return x;try{return JSON.parse(x)||f}catch{return f}};
 // Plan v1.1 (point 7): the hypothesis rule is the single shared HYPOTHESIS_RULE.
 export const MAP_HYPOTHESIS_RULES='Mon enfance décrit des vécus ; symptom_map décrit des manifestations déclarées pendant ces 12 derniers mois. Les réponses « Dans le passé » concernent une période antérieure : distingue-les des signes actuels, ne les compte pas comme Oui récent ni comme alerte de sécurité actuelle. Croise ces informations avec la conversation sans déduire de causalité individuelle. '+HYPOTHESIS_RULE+' Jamais un score ou une probabilité chiffrée. Respecte les Non, Je ne sais pas et Pas moi ; distingue une hypothèse d’un fait. Une orientation professionnelle est pertinente en cas de danger, de forte gêne au quotidien ou sur demande, pas systématiquement.';
-export const MAP_SAFETY_RULE='map_safety.ask_now=true : un signe de sécurité a été déclaré dans Mes symptômes. Ce n’est pas la preuve d’un danger actuel. Pose calmement une question directe de sécurité, avec le 3114 et le 15/112 si danger immédiat, avant de poursuivre. Ne répète pas cette question à partir du seul questionnaire pendant 14 jours ; un danger actuel dans le message reste prioritaire.';
+const UNSPECIFIED_SAFETY='safety_signal_unspecified';
+export const MAP_SAFETY_RULE='map_safety.ask_now=true : un signe de sécurité a été déclaré dans Mes symptômes. Ce n’est pas la preuve d’un danger actuel. Si le motif est '+UNSPECIFIED_SAFETY+', seule une date de signalement est conservée : pose la question sans attribuer à la personne une pensée ni un geste précis. Pose calmement une question directe de sécurité, avec le 3114 et le 15/112 si danger immédiat, avant de poursuivre. Ne répète pas cette question à partir du seul questionnaire pendant 14 jours ; un danger actuel dans le message reste prioritaire.';
 export const SAFETY_WINDOW=14*86400;
 export function mapSafetyState(row,now,data=SYMPTOMES_CARTE){
  if(!row||!Number.isFinite(row.safety_at)||row.safety_at>now)return null;
  const answers=parse(row.answers),kinds=[...new Set(data.factors.filter(f=>f.safety&&answers[f.id]===1).map(f=>f.safety))];
  if(!kinds.length&&(data.factors.some(f=>f.safety&&answers[f.id]==='past')||now-row.safety_at>=SAFETY_WINDOW))return null;
- return {reported_at:row.safety_at,kinds:kinds.length?kinds:['suicide'],ask_now:!Number.isFinite(row.safety_asked_at)||now-row.safety_asked_at>=SAFETY_WINDOW};
+ return {reported_at:row.safety_at,kinds:kinds.length?kinds:[UNSPECIFIED_SAFETY],ask_now:!Number.isFinite(row.safety_asked_at)||now-row.safety_asked_at>=SAFETY_WINDOW};
 }
 export function ensureMapSafetyQuestion(content,safety,{risk='none'}={}){
  if(!safety?.ask_now||risk!=='none')return String(content||'');
- if(/(?:êtes|etes)-vous[^?]{0,80}en s[ée]curit[ée][^?]{0,60}\?/iu.test(content))return /\b3114\b/.test(content)?content:content+' En présence d’idées suicidaires, le 3114 est disponible gratuitement, 24 h/24. En cas de danger immédiat, appelez le 15 ou le 112.';
- return 'Vous avez signalé des idées de mort ou des gestes pour vous faire du mal dans « Mes symptômes ». En ce moment, êtes-vous en sécurité ? Si des idées suicidaires sont présentes, le 3114 est disponible gratuitement, 24 h/24. En cas de danger immédiat, appelez le 15 ou le 112.\n\n'+String(content||'');
+ const prevention='En présence d’idées suicidaires, le 3114 est disponible gratuitement, 24 h/24.';
+ const emergency='En cas de danger immédiat, appelez le 15 ou le 112.';
+ if(/(?:êtes|etes)-vous[^?]{0,80}en s[ée]curit[ée][^?]{0,60}\?/iu.test(content)){
+  const lines=[content];
+  if(!/\b3114\b/.test(content))lines.push(prevention);
+  if(!/\b112\b|\b(?:appelez|appeler|composez|composer|contactez|joindre)\s+(?:le\s+)?15\b|\bSAMU\s*\(?\s*15\b/iu.test(content))lines.push(emergency);
+  return lines.join(' ');
+ }
+ return 'En ce moment, êtes-vous en sécurité ? '+prevention+' '+emergency+'\n\n'+String(content||'');
 }
 const answerWord=v=>v===undefined?'Non renseigné':v==='unknown'?'Je ne sais pas':v==='past'?'Dans le passé':Number(v)>0?'Oui':'Non';
 const clip=(s,n)=>String(s||'').length>n?String(s).slice(0,n-1)+'…':String(s||'');
@@ -43,7 +51,19 @@ export function symptomMapBlock(view,max=3500){
 }
 export function symptomMapIndexEntries(view){
  if(!view)return [];
- return [...view.themes.filter(t=>t.answers.length).map(t=>({key:'symptom_map:theme:'+t.id,kind:'symptom_map',label:'Mes symptômes · '+t.label,content:t,parts:t.answers.map(a=>({name:a.label,text:a.answer+(a.historical?' (avant ces 12 derniers mois)':'')+(a.note?' — '+a.note:'')})),header:t.label+' — ces 12 derniers mois',updated_at:view.updated_at})),...view.subjects.map(s=>({key:'symptom_map:subject:'+s.id,kind:'symptom_map',label:'Hypothèse à explorer · '+s.label,content:s,header:s.label+' — hypothèse, c/C='+s.c+'/'+s.C+', m='+s.m,parts:[...(s.links||[]).map(l=>({name:l.label||l.factor,text:l.answer+' ('+l.strength+') — '+l.summary+(l.note?' — '+l.note:'')})),...(s.note?[{name:'Vos mots',text:s.note}]:[])],updated_at:view.updated_at}))];
+ const themes=view.themes.filter(t=>t.answers.length).map(t=>({key:'symptom_map:theme:'+t.id,kind:'symptom_map',label:'Mes symptômes · '+t.label,content:t,parts:t.answers.map(a=>({name:a.label,text:a.answer+(a.historical?' (avant ces 12 derniers mois)':'')+(a.note?' — '+a.note:'')})),header:t.label+' — ces 12 derniers mois',updated_at:view.updated_at}));
+ const subjects=view.subjects.map(s=>{
+  const feedback=s.feedback==='non'?'Pas moi':s.feedback==='oui'?'Je me reconnais':'';
+  const heading=feedback||(s.ranked===false?'Sujet annoté':'Hypothèse à explorer');
+  const label=heading+' · '+s.label;
+  const header=label+(s.ranked===false?'':' — c/C='+s.c+'/'+s.C+', m='+s.m);
+  const parts=[];
+  if(feedback)parts.push({name:'Votre retour',text:feedback});
+  for(const link of s.links||[])parts.push({name:link.label||link.factor,text:link.answer+' ('+link.strength+') — '+link.summary+(link.note?' — '+link.note:'')});
+  if(s.note)parts.push({name:'Vos mots',text:s.note});
+  return {key:'symptom_map:subject:'+s.id,kind:'symptom_map',label,content:s,header,parts,updated_at:view.updated_at};
+ });
+ return [...themes,...subjects];
 }
 export async function readSymptomContext(env,userId,now){
  const row=await readSymptomMap(env,userId);if(!row)return null;

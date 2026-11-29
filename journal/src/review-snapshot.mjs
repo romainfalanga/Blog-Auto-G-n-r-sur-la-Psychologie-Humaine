@@ -1,3 +1,4 @@
+import {profileForModel} from './portrait-language.mjs';
 import {mapSafetyState} from './symptom-map-context.mjs';
 import {companionCartography} from './cartographie.mjs';
 import {CARTOGRAPHIE} from './cartographie.generated.mjs';
@@ -117,10 +118,23 @@ export async function exportReviewSnapshots(env,userId){
 }
 
 export function snapshotLabels(){return Object.fromEntries([['childhood',CARTOGRAPHIE],['symptoms',SYMPTOMES_CARTE]].map(([key,data])=>[key,{factors:Object.fromEntries(data.factors.map(f=>[f.id,f.label])),outcomes:Object.fromEntries(data.outcomes.map(o=>[o.id,o.label]))}]));}
-// Every character of every personal item is visited; large items are split with explicit offsets.
+// The archive keeps the original records for the member. Only the declared
+// profile and accepted personal memory are sources for the model.
+export const SNAPSHOT_MODEL_VERSION=2;
+export function snapshotModelSections(payload){
+ const sections={...payload.sections};
+ if(sections.profile)sections.profile=sections.profile.map(row=>({self_data:profileForModel(row.self_data,payload.captured_at)}));
+ if(sections.personal_memory)sections.personal_memory=sections.personal_memory.map(row=>({text:row.text}));
+ if(sections.memory)sections.memory=sections.memory.map(row=>{
+  const {reported_beliefs,...summary}=row.summary||{};
+  return {summary,updated_at:row.updated_at};
+ });
+ return sections;
+}
+// Every model-visible item is visited. Split large items with explicit offsets.
 export function snapshotChunks(payload,maxChars=20000){
  const fragments=[];
- for(const [section,rows] of Object.entries(payload.sections))for(let index=0;index<rows.length;index++){
+ for(const [section,rows] of Object.entries(snapshotModelSections(payload)))for(let index=0;index<rows.length;index++){
   const row=rows[index],labels=payload.question_labels?.[section];
   const item=labels?{...row,answer_labels:Object.fromEntries(Object.keys(row.answers||{}).map(id=>[id,labels.factors[id]||id])),feedback_labels:Object.fromEntries(Object.keys(row.feedback||{}).map(id=>[id,labels.outcomes[id]||id]))}:row;
   const text=JSON.stringify(item),step=Math.floor((maxChars-1000)/2);for(let offset=0;offset<text.length;offset+=step)fragments.push({path:section+'/'+index,offset,total_chars:text.length,text:text.slice(offset,offset+step)});

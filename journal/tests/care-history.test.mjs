@@ -23,3 +23,65 @@ test('professional conclusions need both scopes, including idempotent replays an
  assert.equal((await s.call(path,'POST',{...data,idempotency_key:'scope_race_1234'},'pro')).httpStatus,404);assert.equal(changed,true);assert.equal(s.raw.prepare('SELECT count(*) AS n FROM professional_assessments').get().n,1);
 });
 test('Ambre receives dated hypotheses separately from professional statements and drops them after consent withdrawal',async t=>{const s=setup(t);review(s);s.raw.prepare("INSERT INTO chat_settings(user_id,consent) VALUES('a',1) ON CONFLICT(user_id) DO UPDATE SET consent=1").run();const assessment={rules_version:'test',outcomes:[{outcome_id:'example',label:'Hypothèse datée',hypothesis_state:'criterion_signals'}]};s.raw.prepare("INSERT INTO review_snapshots(review_id,user_id,captured_at,schema_version,payload,assessment,source_stamp) VALUES('review','a',?,1,'{}',?,'fixture')").run(s.now()-86400,JSON.stringify(assessment));const context=await loadCareContext(s.env,'a',s.now());assert.equal(context.last_archived_assessment.captured_at,s.now()-86400);assert.equal(context.last_archived_assessment.hypotheses[0].label,'Hypothèse datée');assert.match(context.last_archived_assessment.provenance,/pas un diagnostic confirmé/);s.raw.prepare("UPDATE chat_settings SET consent=0 WHERE user_id='a'").run();assert.equal((await loadCareContext(s.env,'a',s.now())).last_archived_assessment,undefined);});
+
+test('a shared dossier header loads only the scheduling context; clinical details use the selected sections',async t=>{
+ const s=setup(t);
+ archive(s);
+ s.session('next',s.now()+3600);
+ const all=await s.share(['reviews','diagnoses']);
+ const written=await s.call(`/api/care/dossiers/${all.id}/diagnoses`,'POST',{review_id:'review',conclusion:'Conclusion fictive privée',idempotency_key:'fixture_clinical',confirmed:true},'pro');
+ assert.equal(written.httpStatus,201);
+ const limited=await s.share(['people'],'a','other');
+ const details=await s.call(`/api/care/dossiers/${all.id}/diagnoses`,'GET',undefined,'pro');
+ assert.equal(details.data[0].conclusion,'Conclusion fictive privée');
+ for(const [link,viewer] of [[all,'pro'],[limited,'other']]){
+  const sqlRead=[];
+  s.setHook(({phase,sql})=>{if(phase==='before')sqlRead.push(sql)});
+  const overview=await s.call(`/api/care/dossiers/${link.id}`,'GET',undefined,viewer);
+  s.setHook(null);
+  assert.equal(overview.httpStatus,200);
+  assert.deepEqual(overview.care,{has_psychologist:null,frequency_days:null,last_session_at:null,next_session_at:s.now()+3600});
+  assert.ok(sqlRead.every(sql=>!sql.includes('professional_assessments')&&!sql.includes('review_snapshots')));
+ }
+ assert.equal((await s.call(`/api/care/dossiers/${limited.id}/diagnoses`,'GET',undefined,'other')).httpStatus,404);
+ assert.equal((await s.call('/api/care')).care.professional_conclusions.items[0].conclusion,'Conclusion fictive privée');
+});
+
+test('archived and current feedback prevent resurfacing a hypothesis the member dismissed',async t=>{
+ const s=setup(t);
+ review(s);
+ s.readyGeneration();
+ s.raw.prepare("INSERT INTO chat_settings(user_id,consent) VALUES('a',1) ON CONFLICT(user_id) DO UPDATE SET consent=1").run();
+ const outcomes=['new_no','old_no','current_no','kept'].map(outcome_id=>({outcome_id,label:outcome_id,hypothesis_state:'criterion_signals',...(outcome_id==='new_no'?{member_feedback:'non'}:{})}));
+ const payload={sections:{symptoms:[{feedback:{old_no:'non'}}]}};
+ s.raw.prepare("INSERT INTO review_snapshots(review_id,user_id,captured_at,schema_version,payload,assessment,source_stamp) VALUES('review','a',?,1,?,?,'fixture')").run(s.now(),JSON.stringify(payload),JSON.stringify({outcomes}));
+ s.raw.prepare("UPDATE symptom_maps SET feedback=? WHERE user_id='a'").run(JSON.stringify({current_no:'non',kept:'oui'}));
+ const care=await loadCareContext(s.env,'a',s.now());
+ assert.deepEqual(care.last_archived_assessment.hypotheses.map(o=>o.id),['kept']);
+});
+
+test('a pre-session brief projects declared account fields before the model call',async t=>{
+ const s=setup(t);
+ s.readyGeneration();
+ const link=await s.share(['portrait']);
+ s.session('next',s.now()+3600);
+ s.raw.prepare("UPDATE profiles SET self_data=json_set(self_data,'$.first_name','Maëlle','$.last_name','NomCivilFictif','$.birth_date','1990-03-05','$.self_description','Je prépare un atelier.','$.future_private','InconnuFictif') WHERE user_id='a'").run();
+ const portrait={schema_version:2,summary:'Une synthèse fictive.',citations:[{source_id:'memory:a',quote:'CitationPriveeFictive'}]};
+ s.raw.prepare("INSERT INTO user_portraits(user_id,portrait,analyzed_version) SELECT user_id,?,version FROM profiles WHERE user_id='a'").run(JSON.stringify(portrait));
+ const dossier=await s.call(`/api/care/dossiers/${link.id}/portrait`,'GET',undefined,'pro');
+ assert.equal(dossier.httpStatus,200);
+ assert.equal(dossier.data.synthesis.summary,portrait.summary);
+ assert.equal(dossier.data.declared.last_name,'NomCivilFictif');
+ assert.doesNotMatch(JSON.stringify(dossier),/CitationPriveeFictive|InconnuFictif/);
+ const result=await s.call('/api/care/briefs','POST',{link_id:link.id,session_id:'next'});
+ assert.equal(result.httpStatus,202);
+ assert.equal(s.calls.length,1);
+ assert.doesNotMatch(s.calls[0].user,/CitationPriveeFictive/);
+ const source=JSON.parse(s.calls[0].user).sources.find(x=>x.id==='portrait');
+ assert.ok(source);
+ const declared=JSON.parse(source.text);
+ assert.equal(declared.age,36);
+ assert.equal(declared.self_description,'Je prépare un atelier.');
+ assert.equal(declared.first_name,'Maëlle');
+ assert.doesNotMatch(source.text,/last_name|birth_date|NomCivilFictif|1990-03-05|InconnuFictif/);
+});

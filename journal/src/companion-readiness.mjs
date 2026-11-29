@@ -23,7 +23,19 @@ export function companionReadinessSql(userExpression='?') {
  AND (SELECT count(*) FROM json_each(sm.answers) a WHERE a.key IN (${SYMPTOMS.map(q).join(',')}) AND ((a.type='integer' AND a.value IN (0,1)) OR (a.type='text' AND a.value IN ('unknown','past'))))=${SYMPTOMS.length}))`;
 }
 export async function readCompanionReadiness(env,userId) {
- const row=await env.DB.prepare(`SELECT p.self_data,(SELECT count(*) FROM personal_people WHERE user_id=p.user_id) people_count,(SELECT count(*) FROM life_events WHERE user_id=p.user_id) events_count,c.answers,c.consent,c.locked_at,s.answers symptoms_answers,s.notes symptoms_notes,s.consent symptoms_consent,s.locked_at symptoms_locked_at FROM profiles p LEFT JOIN cartographies c ON c.user_id=p.user_id LEFT JOIN symptom_maps s ON s.user_id=p.user_id WHERE p.user_id=?`).bind(userId).first();
+ const accountColumns=`SELECT p.self_data,(SELECT count(*) FROM personal_people WHERE user_id=p.user_id) people_count,
+  (SELECT count(*) FROM life_events WHERE user_id=p.user_id) events_count,c.answers,c.consent,c.locked_at`;
+ const accountTables='FROM profiles p LEFT JOIN cartographies c ON c.user_id=p.user_id';
+ let row;
+ try {
+  row=await env.DB.prepare(`${accountColumns},s.answers symptoms_answers,s.consent symptoms_consent,s.locked_at symptoms_locked_at
+   ${accountTables} LEFT JOIN symptom_maps s ON s.user_id=p.user_id WHERE p.user_id=?`).bind(userId).first();
+ } catch(error) {
+  if(!/no such table:\s*symptom_maps\b/i.test(String(error?.message||'')))throw error;
+  // Existing accounts can open personal pages before migration 0029. The
+  // missing symptom answers keep generation prerequisites incomplete.
+  row=await env.DB.prepare(`${accountColumns} ${accountTables} WHERE p.user_id=?`).bind(userId).first();
+ }
  const self=parse(row?.self_data),answers=parse(row?.answers),date=self.birth_date;
  const validDate=typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date>='0001-01-01'&&Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date&&date<=new Date().toISOString().slice(0,10);
  const missing_fields=['first_name','last_name'].filter(key=>typeof self[key]!=='string'||!self[key].trim());if(!validDate)missing_fields.push('birth_date');if(!GENDERS.includes(self.gender))missing_fields.push('gender');

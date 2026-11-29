@@ -61,7 +61,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:
    guest=false;
    await page.goto('https://archive.test/ambre/');await page.locator('#ambre-intro').waitFor();
    assert.match(await page.locator('#ambre-intro').innerText(),/3\/4/);assert.match(await page.locator('#ambre-intro').innerText(),/Enregistrez la page/);assert.equal(await page.locator('#ambre-start').isDisabled(),true);
-   assert.equal(await page.locator('#ambre-intro-title').innerText(),'Bonjour, je suis Ambre.');assert.match(await page.locator('.ambre-intro-lead').innerText(),/assistante psychologue IA/);
+   assert.equal(await page.locator('#ambre-intro-title').innerText(),'Bonjour, je suis Ambre.');assert.match(await page.locator('.ambre-intro-lead').innerText(),/assistante IA d’accompagnement/);
    assert.equal(await page.locator('#chat-locked-note').innerText(),'Vous pourrez écrire à Ambre après votre premier bilan.');await check(page,'incomplete '+tag);await shot(page,'incomplete-'+tag);
    if(touch){await page.locator('#ambre-intro').evaluate(n=>n.scrollIntoView({block:'end'}));await shot(page,'incomplete-'+tag+'-bottom')}
    scenario='complete';await page.reload();await page.locator('#ambre-start').waitFor();assert.equal(await page.locator('#ambre-start').isDisabled(),false,'the launch button alone is enough');assert.equal(await page.locator('#ambre-start-reason').isVisible(),false);

@@ -537,3 +537,8 @@
   for = "/data/symptomes-*.json"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/data/enfance/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

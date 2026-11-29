@@ -320,7 +320,7 @@ test('empty conversation renders no invented message and places weekly usage in 
   vm.runInContext(functionCode('chatConsent')+'\n'+functionCode('drawChat'),env.ctx);const host=env.host('view');env.ctx.drawChat(host,()=>true);
   assert.equal(host.querySelector('.chat-thread').children.length,0);
   const toolbar=host.querySelector('.conversation-toolbar');
-  assert.equal(toolbar.querySelector('h1').textContent,'Ambre · assistante psychologue IA');
+  assert.equal(toolbar.querySelector('h1').textContent,'Ambre · assistante IA d’accompagnement');
   assert.equal(toolbar.querySelector('strong').textContent,'1 / 100');
   assert.equal(env.doc.getElementById('chat-form').querySelector('button[type=submit]').disabled,false);
   assert.doesNotMatch(host.textContent,/Un espace pour prendre du recul|Vous pouvez commencer par une situation/);
@@ -420,20 +420,20 @@ test('Ambre’s first message introduces her, lists the five pages with counters
  env.ctx.state.chatData=ambreState(partialReadiness());env.ctx.drawChat(env.view,()=>true);
  const thread=env.view.querySelector('.chat-thread'),intro=env.doc.getElementById('ambre-intro');
  assert.equal(thread.hidden,false);assert.equal(env.form.hidden,false);assert.ok(thread.children[0]===intro,'the first message opens the thread');assert.equal(env.doc.getElementById('journey-panel').hidden,true);
- assert.equal(intro.querySelector('h2').textContent,'Bonjour, je suis Ambre.');assert.deepEqual(intro.querySelector('.ambre-intro-lead').children.map(p=>p.textContent),['Je suis une assistante psychologue IA, et je suis là pour vous aider à mieux vous comprendre, à votre rythme.','Pour commencer, je lis tout ce que vous avez renseigné et je vous prépare un premier bilan : ce que je comprends de votre histoire, avec des hypothèses sur ce qui me paraît probable.','Ensuite, nous en parlons ensemble : vous me dites ce qui vous parle, ce qui vous ressemble moins, et ce que vous aimeriez approfondir.']);assert.match(intro.textContent,/Ce dont j’ai besoin/);
+ assert.equal(intro.querySelector('h2').textContent,'Bonjour, je suis Ambre.');assert.deepEqual(intro.querySelector('.ambre-intro-lead').children.map(p=>p.textContent),['Je suis une assistante IA d’accompagnement, et je suis là pour vous aider à mieux vous comprendre, à votre rythme.','Pour votre premier bilan, je m’appuie sur les informations de votre parcours, dont vos réponses sur votre enfance et vos symptômes. Elles me servent à vous proposer des pistes à explorer ensemble.','Ensuite, nous en parlons ensemble : vous me dites ce qui vous parle, ce qui vous ressemble moins, et ce que vous aimeriez approfondir.']);assert.match(intro.textContent,/Ce dont j’ai besoin/);
  assert.doesNotMatch(env.view.textContent,/Ancien message d’accueil|Avant de commencer/,'the former welcome and card are gone');assert.equal(env.view.querySelectorAll('.chat-assistant').length,1);
  const items=intro.querySelectorAll('.ambre-need');assert.deepEqual(items.map(i=>i.querySelector('a').href),['/mon-compte/','/mes-proches/','/ma-ligne-de-vie/','/cartographie/','/mes-symptomes/']);
  assert.deepEqual(items.map(i=>i.querySelector('.ambre-need-count').textContent),['3/4','1/3','3/3','60/60','212/516']);
  assert.deepEqual(items.map(i=>i.querySelector('.ambre-need-state').textContent),['À compléter','À compléter','Complet','Enregistrez la page','À compléter']);
  assert.equal(items[2].querySelector('.ambre-need-mark').textContent,'✓');assert.equal(items[0].querySelector('.ambre-need-mark').textContent,'');assert.equal(items[4].querySelector('a').getAttribute('aria-label'),'Mes symptômes : à compléter, 212 sur 516');
  let start=env.doc.getElementById('ambre-start'),reason=env.doc.getElementById('ambre-start-reason');assert.equal(start.textContent,'Lancer mon bilan');assert.equal(start.disabled,true);
- assert.equal(reason.textContent,'Complétez d’abord Mon compte, Mes proches, Mes symptômes. Enregistrez Mon enfance.');assert.equal(start.getAttribute('aria-describedby'),reason.id);
+ assert.equal(reason.textContent,'Complétez d’abord Mon compte, Mes proches, Mes symptômes. Enregistrez Mon enfance.');assert.equal(start.getAttribute('aria-describedby'),reason.id+' ambre-processing-notice');
  assert.ok(env.view.querySelector('.chat-gate')===null,'no agreement gate in the conversation');assert.ok(env.doc.getElementById('ambre-consent')===null&&env.doc.getElementById('chat-consent')===null,'no agreement box');assert.equal(env.view.querySelectorAll('input').filter(i=>i.type==='checkbox').length,0);
  assert.equal(env.doc.getElementById('chat-composer-row').hidden,true,'no input bar before the first review');assert.equal(env.form.dataset.closed,'true');assert.equal(env.doc.getElementById('chat-memory-notice').hidden,true);
  assert.equal(env.doc.getElementById('chat-locked-note').textContent,'Vous pourrez écrire à Ambre après votre premier bilan.');assert.equal(env.doc.getElementById('chat-locked-note').hidden,false);
  env.input.value='Bonjour';assert.equal(env.send.disabled,true);assert.ok(env.doc.activeElement!==env.input,'no keyboard is opened');
  env.ctx.state.chatData=ambreState(fullReadiness());env.ctx.drawChat(env.view,()=>true);
- start=env.doc.getElementById('ambre-start');reason=env.doc.getElementById('ambre-start-reason');assert.equal(start.disabled,false,'the launch button alone is enough');assert.equal(reason.hidden,true);assert.equal(start.getAttribute('aria-describedby'),undefined);assert.equal(env.doc.getElementById('ambre-consent-info'),null);
+ start=env.doc.getElementById('ambre-start');reason=env.doc.getElementById('ambre-start-reason');assert.equal(start.disabled,false,'the launch button alone is enough');assert.equal(reason.hidden,true);assert.equal(start.getAttribute('aria-describedby'),'ambre-processing-notice');assert.equal(env.doc.getElementById('ambre-consent-info'),null);
  assert.ok(env.doc.getElementById('ambre-intro').querySelectorAll('.ambre-need').every(i=>i.querySelector('.ambre-need-mark').textContent==='✓'));
  assert.equal(calls.length,0);
  next=ambreState(fullReadiness(),{started:true,can_start:false,review:runningReview()},{consent:true,access:{allowed:true,reason:null},review_id:'r1'});
@@ -498,7 +498,7 @@ test('the server list of pages (readiness.pages) gives the counters; « enregist
 
 test('a visitor sees the same first message without counters and signs in from it',()=>{
  const env=chatFixture();env.ctx.state.chatData={access:{allowed:false,reason:'authentication_required'},messages:[],proposals:[]};env.ctx.drawChat(env.view,()=>true);
- const intro=env.doc.getElementById('ambre-intro');assert.equal(intro.querySelector('h2').textContent,'Bonjour, je suis Ambre.');assert.match(intro.textContent,/assistante psychologue IA/);assert.equal(intro.querySelectorAll('.ambre-need').length,5);
+ const intro=env.doc.getElementById('ambre-intro');assert.equal(intro.querySelector('h2').textContent,'Bonjour, je suis Ambre.');assert.match(intro.textContent,/assistante IA d’accompagnement/);assert.equal(intro.querySelectorAll('.ambre-need').length,5);
  assert.equal(intro.querySelectorAll('.ambre-need-count').length,0);assert.equal(intro.querySelectorAll('.ambre-need-state').length,0);assert.match(intro.textContent,/Les 516 questions/);
  assert.deepEqual(intro.querySelectorAll('button').map(b=>[b.textContent,b.dataset.auth]),[['Se connecter','login'],['Créer un compte','register']]);
  assert.ok(env.doc.getElementById('ambre-consent')===null);assert.ok(env.doc.getElementById('ambre-start')===null);assert.ok(env.view.querySelector('.chat-gate')===null);
@@ -592,7 +592,7 @@ test('V7 provider cooldown uses bounded timers and ignores a response after leav
 
 
 test('V8 Ambre keeps the canonical route and identifies the chat as AI',()=>{
- const env=environment();vm.runInContext(script.match(/var PAGES=.*\n/)[0]+functionCode('drawChat'),env.ctx);assert.equal(env.ctx.PAGES.chat.title,'Ambre');assert.equal(env.ctx.PAGES.chat.path,'/ambre/');env.ctx.state.chatData={consent:true,access:{allowed:true},quota:{remaining:100},messages:[{role:'assistant',content:'Bonjour.'},{role:'user',content:'Mon accompagnement, dans mes propres mots.'}],proposals:[]};const host=env.host('view');env.ctx.drawChat(host,()=>true);assert.match(host.textContent,/Ambre · assistante psychologue IA/);assert.equal(host.querySelector('.chat-assistant').querySelector('h3').textContent,'Ambre');assert.match(host.querySelector('.chat-user').textContent,/Mon accompagnement, dans mes propres mots/);assert.doesNotMatch(host.textContent,/Assistant IA/);assert.equal(host.querySelectorAll('h1').length,1);assert.doesNotMatch(functionCode('landing'),/<h1>Ambre<\/h1>/);
+ const env=environment();vm.runInContext(script.match(/var PAGES=.*\n/)[0]+functionCode('drawChat'),env.ctx);assert.equal(env.ctx.PAGES.chat.title,'Ambre');assert.equal(env.ctx.PAGES.chat.path,'/ambre/');env.ctx.state.chatData={consent:true,access:{allowed:true},quota:{remaining:100},messages:[{role:'assistant',content:'Bonjour.'},{role:'user',content:'Mon accompagnement, dans mes propres mots.'}],proposals:[]};const host=env.host('view');env.ctx.drawChat(host,()=>true);assert.match(host.textContent,/Ambre · assistante IA d’accompagnement/);assert.equal(host.querySelector('.chat-assistant').querySelector('h3').textContent,'Ambre');assert.match(host.querySelector('.chat-user').textContent,/Mon accompagnement, dans mes propres mots/);assert.doesNotMatch(host.textContent,/Assistant IA/);assert.equal(host.querySelectorAll('h1').length,1);assert.doesNotMatch(functionCode('landing'),/<h1>Ambre<\/h1>/);
 });
 
 test('manual presentation, close-person and life-event forms omit the repeated Ambre notes',async()=>{

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setup} from './v4-R-helper.mjs';
-import {createGraphBackend} from '../src/graph.mjs';
+import {createGraphBackend,GRAPH_LIMIT} from '../src/graph.mjs';
 import {createTopicsBackend} from '../src/topics.mjs';
 import {CARTOGRAPHIE} from '../src/cartographie.generated.mjs';
 import {SYMPTOMES_CARTE} from '../src/symptomes-carte.generated.mjs';
@@ -34,4 +34,55 @@ test('people, moments, notes, topics, childhood, symptoms and reviews become one
  // The dashboard counts come from the same rows.
  assert.deepEqual(await (await graph.routes(new Request('https://example.test/api/dashboard'),s.env,{id:'a'},'/api/dashboard')).json(),{topics:1,reviews:1,review_running:false,elements:g.nodes.length-7});
  assert.deepEqual(await graph.summary(s.env,'b'),{topics:0,reviews:0,review_running:false,elements:0});
+});
+
+test('the graph uses the declared first name and links an argument created in the same second as its position',async()=>{
+ const s=setup(),graph=createGraphBackend(utils(s));
+ s.raw.prepare("UPDATE profiles SET data=?,self_data=? WHERE user_id='a'").run('{"first_name":"Ancien"}','{"first_name":"Camille"}');
+ s.raw.prepare("INSERT INTO personal_topics(id,user_id,title,created_at,updated_at) VALUES('s','a','Un choix',1,1)").run();
+ const insert=s.raw.prepare("INSERT INTO personal_topic_nodes(id,user_id,topic_id,parent_id,kind,content,created_at,updated_at) VALUES(?,'a','s',?,?,'Exemple fictif',2,2)");
+ insert.run('z-position',null,'position');
+ insert.run('a-argument','z-position','support');
+ const {nodes,edges}=await graph.build(s.env,'a');
+ assert.equal(nodes.find(node=>node.id==='me').label,'Camille');
+ assert.ok(edges.some(edge=>edge.source==='idea:z-position'&&edge.target==='idea:a-argument'));
+ s.raw.prepare("UPDATE profiles SET self_data='{}' WHERE user_id='a'").run();
+ assert.equal((await graph.build(s.env,'a')).nodes[0].label,'Moi');
+});
+
+test('dashboard totals match the graph at its limits and D1 returns aggregate cells only',async()=>{
+ const s=setup(),graph=createGraphBackend(utils(s)),frame=(await graph.build(s.env,'a')).nodes.length;
+ const insert=s.raw.prepare("INSERT INTO ambre_reviews(id,user_id,kind,status,idempotency_key,created_at) VALUES(?,'a','point',?,?,0)");
+ insert.run('running','running','running');insert.run('failed','failed','failed');
+ const DB={prepare(sql){
+  const statement=s.env.DB.prepare(sql),read=statement.all;
+  statement.all=async()=>{
+   const result=await read();
+   for(const row of result.results)for(const value of Object.values(row))assert.equal(typeof value,'number','Only aggregate numbers may leave D1');
+   return result;
+  };
+  return statement;
+ }};
+ const capacity=GRAPH_LIMIT-frame;
+ for(let i=0;i<capacity-2;i++)insert.run('r'+i,'ready','k'+i);
+ for(let ready=capacity-1;ready<=capacity+1;ready++){
+  insert.run('r'+ready,'ready','k'+ready);
+  const graphData=await graph.build(s.env,'a'),summary=await graph.summary({DB},'a');
+  assert.deepEqual(summary,{topics:0,reviews:ready,review_running:true,elements:Math.min(capacity,ready)});
+  assert.equal(summary.elements,graphData.nodes.length-frame);
+ }
+});
+
+test('dashboard ignores unknown factors and non-affirmative answers on older and current accounts',async()=>{
+ const s=setup(),graph=createGraphBackend(utils(s));
+ const signs=SYMPTOMES_CARTE.factors,answers={retired:'past'};
+ [1,'past',2,0,'unknown',true,'1'].forEach((value,index)=>answers[signs[index].id]=value);
+ s.raw.prepare("INSERT INTO symptom_maps(user_id,answers,updated_at) VALUES('a',?,1)").run(JSON.stringify(answers));
+ const factors=CARTOGRAPHIE.factors.map(f=>f.id);
+ s.raw.prepare("INSERT INTO cartographies(user_id,answers,updated_at) VALUES('a',?,1)").run(JSON.stringify({[factors[0]]:2,[factors[1]]:0,[factors[2]]:'past',retired:1}));
+ const expected=1+3+new Set(signs.slice(0,3).map(f=>f.group)).size;
+ assert.equal((await graph.summary(s.env,'a')).elements,expected);
+ assert.equal((await graph.build(s.env,'a')).nodes.length-(await graph.build(s.env,'b')).nodes.length,expected);
+ const older=setup({until:'0029'});
+ assert.deepEqual(await graph.summary(older.env,'a'),{topics:0,reviews:0,review_running:false,elements:0});
 });

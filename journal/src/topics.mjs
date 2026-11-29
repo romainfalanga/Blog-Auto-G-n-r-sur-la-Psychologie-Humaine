@@ -35,24 +35,40 @@ export function createTopicsBackend({error,json,body,now,random}){
  const detail=async(env,userId,topic)=>json({topic:topicOut(topic),nodes:(await nodes(env,userId,topic.id)).map(nodeOut)});
  async function createTopic(request,env,userId){
   const value=title(await body(request,2000));
-  if(Number((await first(env,'SELECT count(*) n FROM personal_topics WHERE user_id=?',userId)).n)>=TOPIC_LIMITS.topics)fail(409,'Vous avez atteint le nombre maximal de sujets.','limit_reached');
-  const id=random(),at=now();await run(env,'INSERT INTO personal_topics(id,user_id,title,created_at,updated_at) VALUES(?,?,?,?,?)',id,userId,value,at,at);
+  const id=random(),at=now();
+  const result=await run(env,`INSERT INTO personal_topics(id,user_id,title,created_at,updated_at)
+   SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM personal_topics WHERE user_id=?)<?`,id,userId,value,at,at,userId,TOPIC_LIMITS.topics);
+  if(!result.meta.changes)fail(409,'Vous avez atteint le nombre maximal de sujets.','limit_reached');
   return json({topic:{id,title:value,created_at:at,updated_at:at,positions:0,arguments:0}},201);
  }
  async function createNode(request,env,userId,topic){
   const data=await body(request,8000),text=content(data),parentId=data.parent_id==null||data.parent_id===''?null:String(data.parent_id);
-  const rows=await nodes(env,userId,topic.id);
-  if(rows.length>=TOPIC_LIMITS.nodes)fail(409,'Ce sujet contient déjà beaucoup d’éléments. Créez un autre sujet pour continuer.','limit_reached');
   let kind='position';
   if(parentId){
-   const byId=new Map(rows.map(row=>[row.id,row]));if(!byId.has(parentId))fail(404,'L’élément auquel vous répondez est introuvable.','not_found');
+   const ancestry=await first(env,`WITH RECURSIVE ancestors(parent_id,depth) AS (
+    SELECT parent_id,1 FROM personal_topic_nodes WHERE id=? AND topic_id=? AND user_id=?
+    UNION ALL SELECT n.parent_id,a.depth+1 FROM ancestors a JOIN personal_topic_nodes n ON n.id=a.parent_id
+    WHERE n.topic_id=? AND n.user_id=? AND a.depth<?)
+    SELECT max(depth) AS depth FROM ancestors`,parentId,topic.id,userId,topic.id,userId,TOPIC_LIMITS.depth);
+   if(!ancestry.depth)fail(404,'L’élément auquel vous répondez est introuvable.','not_found');
    kind=data.kind;if(!['support','objection'].includes(kind))fail(400,'Choix invalide.','invalid_input');
-   let depth=1;for(let row=byId.get(parentId);row;row=byId.get(row.parent_id))depth++;
-   if(depth>TOPIC_LIMITS.depth)fail(409,'Cet enchaînement est déjà long : reformulez-le plutôt comme une nouvelle position.','limit_reached');
+   if(ancestry.depth>=TOPIC_LIMITS.depth)fail(409,'Cet enchaînement est déjà long : reformulez-le plutôt comme une nouvelle position.','limit_reached');
   }
   const id=random(),at=now(),row={id,parent_id:parentId,kind,content:text,basis:kind==='position'?null:basis(data),confidence:kind==='position'?confidence(data):null,created_at:at,updated_at:at};
-  await run(env,'INSERT INTO personal_topic_nodes(id,user_id,topic_id,parent_id,kind,content,basis,confidence,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',id,userId,topic.id,parentId,kind,text,row.basis,row.confidence,at,at);
-  await touch(env,topic.id);return json({node:nodeOut(row)},201);
+  const [insert]=await env.DB.batch([
+   env.DB.prepare(`INSERT INTO personal_topic_nodes(id,user_id,topic_id,parent_id,kind,content,basis,confidence,created_at,updated_at)
+    SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM personal_topics WHERE id=? AND user_id=?)
+    AND (? IS NULL OR EXISTS (SELECT 1 FROM personal_topic_nodes WHERE id=? AND topic_id=? AND user_id=?))
+    AND (SELECT count(*) FROM personal_topic_nodes WHERE topic_id=? AND user_id=?)<?`)
+    .bind(id,userId,topic.id,parentId,kind,text,row.basis,row.confidence,at,at,topic.id,userId,parentId,parentId,topic.id,userId,topic.id,userId,TOPIC_LIMITS.nodes),
+   env.DB.prepare('UPDATE personal_topics SET updated_at=? WHERE id=? AND user_id=? AND changes()>0').bind(at,topic.id,userId)
+  ]);
+  if(!insert.meta.changes){
+   await owned(env,userId,topic.id);
+   if(parentId&&!await first(env,'SELECT id FROM personal_topic_nodes WHERE id=? AND user_id=? AND topic_id=?',parentId,userId,topic.id))fail(404,'L’élément auquel vous répondez est introuvable.','not_found');
+   fail(409,'Ce sujet contient déjà beaucoup d’éléments. Créez un autre sujet pour continuer.','limit_reached');
+  }
+  return json({node:nodeOut(row)},201);
  }
  async function nodeRoute(request,env,userId,topic,nodeId){
   const row=ID.test(nodeId)?await first(env,'SELECT * FROM personal_topic_nodes WHERE id=? AND topic_id=? AND user_id=?',nodeId,topic.id,userId):null;
@@ -82,7 +98,10 @@ export function createTopicsBackend({error,json,body,now,random}){
  async function exportData(env,userId){
   if(!await topicsReady(env))return {topics:[]};
   const topics=await all(env,'SELECT * FROM personal_topics WHERE user_id=? ORDER BY created_at,id',userId),rows=await all(env,'SELECT * FROM personal_topic_nodes WHERE user_id=? ORDER BY created_at,id',userId);
-  return {topics:topics.map(topic=>({...topicOut(topic),nodes:rows.filter(row=>row.topic_id===topic.id).map(nodeOut)}))};
+  const result=topics.map(topic=>({...topicOut(topic),nodes:[]}));
+  const byTopic=new Map(result.map(topic=>[topic.id,topic]));
+  for(const row of rows)byTopic.get(row.topic_id)?.nodes.push(nodeOut(row));
+  return {topics:result};
  }
  return {routes,exportData};
 }

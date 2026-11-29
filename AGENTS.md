@@ -2,7 +2,7 @@
 
 ## Le produit aujourd’hui
 
-Un espace personnel, sans catalogue public. Le menu (`data/navigation.json`) comprend : Ambre (`/ambre/`), Ma ligne de vie, Mes proches, Mon enfance (`/cartographie/`), Mes symptômes (`/mes-symptomes/`), Mes sujets, Mes bilans, Mes diagnostics et Mon compte. Netlify redirige `/` vers `/ambre/`.
+L’accueil (`/accueil/`) donne accès aux pages de l’espace personnel, dont Ambre, les deux cartes et Ma cartographie. Les tuiles sont définies dans `data/navigation.json`. Netlify redirige `/` vers le tableau de bord.
 
 - **Hugo 0.140 + Netlify** (racine du dépôt) : Mon enfance et Mes symptômes (`layouts/_default/cartographie.html`, `static/js/cartographie*.js`), la page 404, les redirections et les relais vers le Worker (`netlify.toml`, `netlify/edge-functions/`).
 - **Cloudflare Worker + D1** (`journal/`) : Ambre, les comptes et toutes les autres pages. Les migrations sont dans `journal/migrations/`.
@@ -12,7 +12,7 @@ Le catalogue public (personnages, articles, pipeline éditorial) a été retiré
 
 ## Avant de travailler
 
-Lire `docs/reprise-2026-11-20.md (puis docs/reprise-2026-11-19-codex.md)` (note de reprise), puis examiner l’état du dépôt et les derniers commits. Les fichiers du dépôt font foi ; un ancien résumé de conversation peut être périmé.
+Lire `docs/audit-plateforme-ambre-2026-11-29.md` et les notes de reprise des 20 et 19 novembre 2026, puis examiner l’état du dépôt et les derniers commits. Les fichiers du dépôt font foi ; un ancien résumé de conversation peut être périmé.
 
 ## Tests
 

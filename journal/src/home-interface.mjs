@@ -66,7 +66,7 @@ body:has(.home-main) .site-footer { display: none; }
 `;
 export const HOME_INTERFACE_SCRIPT=String.raw`
 var HOME_DETAILS={
- '/ambre/':['Votre assistante psychologue IA. Elle lit ce que vous renseignez, prépare vos bilans et en parle avec vous.','ambre'],
+ '/ambre/':['Votre assistante IA d’accompagnement. Elle prépare vos bilans et explore avec vous ce que vous souhaitez comprendre ou changer.','ambre'],
  '/ma-ligne-de-vie/':['Les moments qui ont compté.',''],
  '/mes-proches/':['Les personnes importantes de votre vie.',''],
  '/cartographie/':['Ce que vous avez vécu en grandissant.',''],
