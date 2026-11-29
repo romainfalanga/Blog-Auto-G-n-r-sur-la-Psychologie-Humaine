@@ -4,8 +4,8 @@ import {createHash} from 'node:crypto';
 import worker from '../src/worker.mjs';
 import {setup} from './v4-S-helper.mjs';
 
-const paths={account:'/mon-compte/',people:'/mes-proches/',events:'/ma-ligne-de-vie/',cartographie:'/cartographie/'};
-const routes={account:['/api/self-profile'],people:['/api/people'],events:['/api/people','/api/life-events'],cartographie:['/api/cartographie']};
+const paths={account:'/mon-compte/',people:'/mes-proches/',events:'/ma-ligne-de-vie/',cartographie:'/cartographie/',symptomes:'/mes-symptomes/'};
+const routes={account:['/api/self-profile'],people:['/api/people'],events:['/api/people','/api/life-events'],cartographie:['/api/cartographie'],symptomes:['/api/symptomes']};
 const malicious='</script><script>alert("x")</script><>&\u2028\u2029';
 function fixture(t){
   const s=setup();t.after(()=>s.raw.close());
@@ -33,6 +33,25 @@ test('initial state whitelists each page, reuses the authenticated GET data and 
     if(page==='events')assert.deepEqual(data.responses['/api/life-events'].body.events.map(e=>e.id),['event-'+user]);
   }
   assert.equal(s.raw.prepare('SELECT total_changes() n').get().n,before);
+});
+test('map bootstraps read only the session identity and map, while the ordinary account contract stays available',async t=>{
+  const s=fixture(t),prepare=s.env.DB.prepare.bind(s.env.DB),tables=[];
+  const identity=await (await s.request('/api/me')).json();
+  assert.ok(identity.profile&&identity.memory&&identity.configuration);
+  s.env.DB.prepare=sql=>{tables.push(sql);return prepare(sql)};
+  for(const page of ['cartographie','symptomes']){
+    for(const user of ['a',null,'expired']){
+      const data=await (await s.request('/api/initial-state?page='+page,user)).json();
+      assert.deepEqual(data.responses['/api/me'],{status:200,body:{user:user==='a'?{id:'a'}:null}});
+    }
+  }
+  assert.ok(tables.length>0);
+  assert.ok(tables.every(sql=>!/\b(?:subscriptions|memories|profiles|users_weekly_usage)\b/i.test(sql)));
+  s.env.DB.prepare=()=>{throw new Error('Identity unavailable')};
+  const unavailable=await (await s.request('/api/initial-state?page=symptomes')).json();
+  assert.deepEqual(Object.keys(unavailable.responses),['/api/me']);
+  assert.equal(unavailable.responses['/api/me'].status,500);
+  assert.equal(unavailable.responses['/api/me'].body.user,undefined);
 });
 test('anonymous and expired sessions contain only me; methods and unknown page keys are rejected without database reads',async t=>{
   const s=fixture(t);

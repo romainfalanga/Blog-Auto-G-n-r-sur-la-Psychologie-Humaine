@@ -1,10 +1,10 @@
 // Descriptive assessment of member declarations, never an automated diagnosis.
-import { SYMPTOMES_CARTE } from './symptomes-carte.generated.mjs';
-export const CLINICAL_ASSESSMENT_VERSION = '2026-11-19.2';
+import { SYMPTOMES_CARTE, SYMPTOMES_SHA256 } from './symptomes-carte.generated.mjs';
+export const CLINICAL_ASSESSMENT_VERSION = '2026-11-29.1';
 const MISSING = ['duration','contemporaneity','impairment','onset','exclusions','differential'];
 const SOURCES = ['https://www.who.int/publications/i/item/9789240077263'];
 const CONTEXT_TYPES = {ten_symptomes_depressifs_perinataux:'perinatal',ten_violences_amoureuses_jeunes:'relationship',ten_violences_couple:'relationship',ten_automutilations_non_suicidaires:'intent',ten_procrastination:'behaviour'};
-const excerpt = value => { let out='',bytes=0;for(const char of value){const size=new TextEncoder().encode(char).length;if(bytes+size>160)break;out+=char;bytes+=size;}return out; };
+const encoder = new TextEncoder();
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 function coverage(outcome) {
  const code=outcome.code||'';
@@ -24,14 +24,25 @@ export function buildClinicalAssessment(snapshot) {
  for (const [id,value] of Object.entries(answers)) {
   if (!factors.has(id)||![0,1,2,'unknown','past'].includes(value)) throw new TypeError('Réponse de symptômes inconnue.');
  }
+ const excerpts=new Map(),buffer=new Uint8Array(160);
+ for (const [id,note] of Object.entries(notes)) {
+  if (factors.has(id)&&typeof note==='string') excerpts.set(id,note.slice(0,encoder.encodeInto(note,buffer).read));
+ }
  const links=new Map();
  for(const link of SYMPTOMES_CARTE.links){if(!links.has(link.outcome))links.set(link.outcome,[]);links.get(link.outcome).push(link);}
  const outcomes=SYMPTOMES_CARTE.outcomes.map(outcome=>{
   const evidence={current_window:[],historical:[],denied:[],unknown:[]};
   for(const link of links.get(outcome.id)||[]){
-   const value=answers[link.factor],factor=factors.get(link.factor);
+   const value=answers[link.factor],factor=factors.get(link.factor),noteExcerpt=excerpts.get(factor.id);
    const bucket=value===1||value===2?'current_window':value==='past'?'historical':value===0?'denied':'unknown';
-   evidence[bucket].push({factor_id:factor.id,label:factor.label,answer:value===undefined?'unanswered':value,note_ref:typeof notes[factor.id]==='string'?`sections.symptoms[0].notes.factors.${factor.id}`:null,note_excerpt:typeof notes[factor.id]==='string'?excerpt(notes[factor.id]):'',note_excerpted:typeof notes[factor.id]==='string'&&excerpt(notes[factor.id])!==notes[factor.id],source_ref:`sections.symptoms[0].answers.${factor.id}`,provenance:'user_answer',strength:link.strength,overlap_group:factor.overlap_group||factor.id});
+   evidence[bucket].push({
+    factor_id:factor.id,label:factor.label,answer:value===undefined?'unanswered':value,
+    note_ref:noteExcerpt!==undefined?`sections.symptoms[0].notes.factors.${factor.id}`:null,
+    note_excerpt:noteExcerpt??'',note_excerpted:noteExcerpt!==undefined&&noteExcerpt!==notes[factor.id],
+    source_ref:value===undefined?null:`sections.symptoms[0].answers.${factor.id}`,
+    provenance:value===undefined?'not_answered':'user_answer',strength:link.strength,
+    overlap_group:factor.overlap_group||factor.id
+   });
   }
   const required=SYMPTOMES_CARTE.requires?.[outcome.id]||[];
   const gates={current_window:required.every(id=>answers[id]===1||answers[id]===2),historical:required.every(id=>answers[id]==='past')};
@@ -41,7 +52,9 @@ export function buildClinicalAssessment(snapshot) {
   const association=evidence.current_window.some(e=>!required.includes(e.factor_id))&&gates.current_window;
   const pastAssociation=evidence.historical.some(e=>!required.includes(e.factor_id))&&gates.historical;
   const status=coverage(outcome);
+  const feedback=map.feedback?.[outcome.id];
   return {outcome_id:outcome.id,label:outcome.label,kind:outcome.category,coverage_status:status,
+   ...(['oui','non'].includes(feedback)?{member_feedback:feedback,member_feedback_ref:`sections.symptoms[0].feedback.${outcome.id}`} : {}),
    rule_refs:status==='clinical_reference_partial'||status==='specifier_not_standalone'?SOURCES.slice():[],evidence,
    dimensions:{manifestations:current?'supported':past?'historical':'unknown',...Object.fromEntries(MISSING.map(k=>[k,'unknown']))},
    hypothesis_state:current?'criterion_signals':past?'historical_signals':association?'association_only':pastAssociation?'historical_association_only':'insufficient_information',
@@ -50,8 +63,6 @@ export function buildClinicalAssessment(snapshot) {
    clinician_report_refs:[],explanation_refs:[]};
  });
  return {schema_version:1,rules_version:CLINICAL_ASSESSMENT_VERSION,snapshot_id:snapshot.review_id,review_id:snapshot.review_id,captured_at:snapshot.captured_at,
-  dataset_version:'symptomes-v2',dataset_sha256:DATASET_SHA256,period:'12_mois',method:'declared_manifestations_only',
+  dataset_version:'symptomes-v2',dataset_sha256:SYMPTOMES_SHA256,period:'12_mois',method:'declared_manifestations_only',
   diagnostic_status:'not_diagnostic',outcomes,counts:{outcomes:outcomes.length,associations:outcomes.filter(o=>o.hypothesis_state==='association_only'||o.hypothesis_state==='historical_association_only').length,current:outcomes.filter(o=>o.hypothesis_state==='criterion_signals').length,historical:outcomes.filter(o=>o.hypothesis_state==='historical_signals').length}};
 }
-
-const DATASET_SHA256 = '283536bbb1a024acb0c58c0ec64b1ea1097e18b300987fdc3617637a825905d8';

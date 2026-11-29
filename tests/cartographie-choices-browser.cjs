@@ -7,13 +7,7 @@ const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const data=JSON.parse(fs.readFileSync(path.join(root,'data/cartographie.json'),'utf8'));
 const artifacts=path.join(root,'work','cartographie-choix');fs.mkdirSync(artifacts,{recursive:true});
-const source=fs.readFileSync(path.join(root,'static/js/cartographie-ui.js'),'utf8');
-const template=fs.readFileSync(path.join(root,'layouts/_default/cartographie.html'),'utf8');
-const renderTemplate=input=>input.replace(/{{ if \$symptoms }}[\s\S]*?{{ else }}([\s\S]*?){{ end }}/g,'$1').replace(/{{ if \$symptoms }}[\s\S]*?{{ end }}/g,'').replace(/{{ \$title }}/g,'Mon enfance').replace(/{{[^}]*}}/g,match=>match.includes('jsonify')?JSON.stringify(data):match.includes('safeJS')&&match.includes('readFile')?fs.readFileSync(path.join(root,match.match(/readFile "([^"]+)"/)[1]),'utf8'):match.includes('readFile')?'test':'');
-// Match the real page: data and both inline scripts execute in the head, before the app exists.
-const head=renderTemplate(template.slice(0,template.indexOf('{{ define "main" }}')));
-const markup=renderTemplate(template.slice(template.indexOf('<div class="container-wide carto" data-cartographie-app'),template.lastIndexOf('{{ end }}')));
-const document='<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/site-system.css"><link rel="stylesheet" href="/css/style.css">'+head+'</head><body><header style="height:130px">Décode ton esprit</header><main id="main-content">'+markup+'</main></body></html>';
+const {childhoodHTML:document,asset}=require('./fixtures/built-map.cjs');
 const fixture=(answers={},version=1)=>({answers,version,feedback:{},notes:{factors:{},outcomes:{}},resources:{prot_amities:1},ambre_notes:[],updated_at:1794830400,consent:true,locked:true});
 const pause=()=>{let resolve;const promise=new Promise(done=>{resolve=done});return {promise,resolve}};
 
@@ -29,9 +23,7 @@ const pause=()=>{let resolve;const promise=new Promise(done=>{resolve=done});ret
   await page.route('https://carto.test/**',async route=>{
    const request=route.request(),url=new URL(request.url()),method=request.method();
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:document});
-   if(url.pathname.startsWith('/css/'))return route.fulfill({contentType:'text/css',body:fs.readFileSync(path.join(root,'static',url.pathname),'utf8')});
-   if(url.pathname==='/js/cartographie.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(root,'static/js/cartographie.js'),'utf8')});
-   if(url.pathname==='/js/cartographie-ui.js')return route.fulfill({contentType:'application/javascript',body:source});
+   if(/^\/(?:css|js|data|images)\//.test(url.pathname))return asset(route,url.pathname);
    if(url.pathname==='/api/me')return route.fulfill({contentType:'application/json',body:JSON.stringify({user:server.account})});
    if(url.pathname==='/api/cartographie'){
     server.requests.push(method);
@@ -113,7 +105,7 @@ const pause=()=>{let resolve;const promise=new Promise(done=>{resolve=done});ret
    const dialogText=await page.locator('[data-dialog-body]').evaluate(n=>n.textContent);assert.ok(await page.locator('[data-dialog-body] details.carto-dialog-item').count()>0);await page.locator('[data-dialog-body] details.carto-dialog-item > summary').first().click();assert.ok((await page.locator('[data-dialog-body] details.carto-dialog-item[open] p').first().innerText()).length>30);assert.match(dialogText,/Associations étudiées/);assert.match(dialogText,/Chez les enfants exposés/);assert.doesNotMatch(dialogText,/Preuves (solides|modérées|limitées)|CIM[-‑ ]?11|DSM[-‑ ]?(IV|5)|Correspondance de définition/);
    await page.locator('[data-dialog-close]').click();await page.locator('[data-scope-open]').click();assert.doesNotMatch(await page.locator('[data-dialog-body]').innerText(),/CIM[-‑ ]?11|DSM[-‑ ]?(IV|5)|HiTOP|AMPD/);
    for(const factor of data.factors){const links=data.links.filter(l=>l.factor===factor.id);if(links.length&&links.every(l=>l.relation_type==='classification_context'||l.relation_type==='definitional'||l.definitional))assert.equal(await page.locator('[data-factor="'+factor.id+'"] .carto-see').count(),0);}
-   const internal=await page.locator('#cartographie-data').textContent();assert.deepEqual(JSON.parse(internal),data);assert.ok(data.links.some(l=>l.strength==='forte'));assert.ok(data.outcomes.some(o=>o.classification_codes));assert.ok(data.links.some(l=>l.relation_type==='classification_context'));
+   const internal=await page.evaluate(()=>window.CartographieEnfance);assert.deepEqual(internal,data);assert.ok(data.links.some(l=>l.strength==='forte'));assert.ok(data.outcomes.some(o=>o.classification_codes));assert.ok(data.links.some(l=>l.relation_type==='classification_context'));
    assert.deepEqual(server.errors,[]);await context.close();
   });
   console.log(passed+' parcours nouveaux choix validés.');

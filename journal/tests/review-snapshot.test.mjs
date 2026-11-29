@@ -133,3 +133,45 @@ test('new snapshots no longer capture readings or retired stories; an archive th
  const labels=new Function(REVIEW_ARCHIVE_SCRIPT.match(/var ARCHIVE_SECTION_LABELS=\{[^}]*\}/)[0]+';return ARCHIVE_SECTION_LABELS')();
  assert.deepEqual(retired.map(id=>labels[id]),['Articles aimés','Personnages personnels','Histoires personnelles','Retours sur les histoires','Choix d’inspiration']);
 });
+
+test('reviews keep original account data in the member archive and send only model fields',async t=>{
+ const s=await ready(t);
+ s.raw.prepare("UPDATE profiles SET data=?,self_data=json_set(self_data,'$.last_name','NomCivilFictif','$.birth_date','1991-02-18','$.self_description','Je prépare un atelier.','$.private_future','ChampFuturFictif') WHERE user_id='a'").run(JSON.stringify({old:'ProfilHistoriqueFictif'}));
+ s.raw.prepare("UPDATE memories SET text='Un souvenir de randonnée.',proposal='PropositionNonConfirmeeFictive' WHERE user_id='a'").run();
+ s.raw.prepare("INSERT INTO chat_memory(user_id,summary,updated_at) VALUES('a',?,1) ON CONFLICT(user_id) DO UPDATE SET summary=excluded.summary").run(JSON.stringify({reported_beliefs:['CroyanceIsoleeFictive'],goals:['Finir mon carnet.']}));
+ const calls=mock(t),r=await s.call('/api/chat/review','POST',{idempotency_key:'review-private-identifiers'});
+ const row=await readReviewSnapshot(s.env,'a',r.review_id);
+ assert.equal(s.raw.prepare('SELECT status FROM ambre_reviews WHERE id=?').get(r.review_id).status,'ready');
+ assert.equal(row.payload.sections.profile[0].self_data.last_name,'NomCivilFictif');
+ assert.equal(row.payload.sections.personal_memory[0].proposal,'PropositionNonConfirmeeFictive');
+ const inputs=calls.map(c=>c.body.messages[1].content).join('\n');
+ assert.doesNotMatch(inputs,/NomCivilFictif|1991-02-18|ProfilHistoriqueFictif|ChampFuturFictif|PropositionNonConfirmeeFictive|CroyanceIsoleeFictive/);
+ assert.match(inputs,/Je prépare un atelier/);
+ assert.match(inputs,/Un souvenir de randonnée/);
+ assert.match(inputs,/Finir mon carnet/);
+});
+
+test('a pending review replaces intermediate text from an older model projection and retains usage',async t=>{
+ const s=await ready(t);
+ let refused=false;
+ const calls=provider(t,(purpose)=>{
+  if(purpose==='ambre_snapshot_chunk')return {summary:'Déclarations fictives.',quotes:[]};
+  if(purpose==='ambre_review'&&!refused){refused=true;return new Response('{}',{status:429,headers:{'Retry-After':'30'}});}
+  if(purpose==='ambre_review')return output;
+  if(purpose==='ambre_review_check')return PASS;
+ });
+ const r=await s.call('/api/chat/review','POST',{idempotency_key:'snapshot-previous-projection'});
+ const persisted=s.raw.prepare('SELECT draft FROM ambre_reviews WHERE id=?').get(r.review_id),draft=JSON.parse(persisted.draft);
+ assert.ok(draft.snapshot_chunks.length);
+ delete draft.model_projection;
+ draft.snapshot_chunks[0].summary='DonneeAncienneFictive';
+ draft.usage={input:9876,output:14,cost:0.25};
+ s.raw.prepare("UPDATE ambre_reviews SET draft=? WHERE id=?").run(JSON.stringify(draft),r.review_id);
+ const before=calls.length;
+ s.tick(61);await s.chat.resumeReviews(s.env);
+ const row=s.raw.prepare("SELECT r.status,t.input_tokens,t.observed_cost FROM ambre_reviews r JOIN chat_turns t ON t.user_id=r.user_id AND t.idempotency_key='review-'||r.id WHERE r.id=?").get(r.review_id);
+ assert.equal(row.status,'ready');
+ assert.ok(row.input_tokens>=9876&&row.observed_cost>=0.25);
+ assert.ok(calls.slice(before).some(c=>c.purpose==='ambre_snapshot_chunk'));
+ assert.doesNotMatch(JSON.stringify(calls.slice(before)),/DonneeAncienneFictive/);
+});

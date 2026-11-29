@@ -1,24 +1,22 @@
 # Décode ton esprit
 
-[Décode ton esprit](https://decodetonesprit.fr) est un espace personnel. Le menu comprend Ambre (`/ambre/`), Ma ligne de vie, Mes proches, Mon enfance (`/cartographie/`), Mes symptômes (`/mes-symptomes/`), Mes sujets, Mes bilans, Mes diagnostics et Mon compte. L’adresse `/` redirige vers Ambre.
+Le tableau de bord de Décode ton esprit ouvre Ambre, Ma ligne de vie, Mes proches, Mon enfance, Mes symptômes, Mes sujets, Ma cartographie, Mes bilans, Mes diagnostics et Mon compte. La racine redirige vers `/accueil/`. Les anciennes adresses d’articles et de personnages redirigent vers Ambre. [Site](https://decodetonesprit.fr)
 
-Le catalogue public (personnages et articles) a été retiré en novembre 2026 : ses anciennes adresses (`/personnages/…`, `/posts/…`) redirigent vers `/ambre/`. Le retrait des restes côté Worker (exemples, articles aimés, recommandations) fait l’objet d’un lot séparé.
-
-Pour reprendre le travail : lire [les consignes du projet](AGENTS.md) et [la note de reprise](docs/reprise-2026-11-19-codex.md).
+Pour reprendre le travail, consulter les [consignes du dépôt](AGENTS.md), la [note du 20 novembre](docs/reprise-2026-11-20.md) et l’[audit de la plateforme et plan d’amélioration](docs/audit-plateforme-ambre-2026-11-29.md).
 
 ## Personnalisation
 
-Dans **Mon portrait**, chacun se présente avec ses propres mots : perception de soi, émotions, schémas récurrents et contexte actuel. Le questionnaire d’identité est facultatif. Les déclarations alimentent le portrait ; le prénom déclaré personnalise les échanges, tandis que le nom de famille et la date de naissance exacte restent hors des prompts IA. L’âge et le genre servent de contexte, jamais de preuve psychologique. **Mes proches** et **Ma ligne de vie** sont deux pages autonomes. Les dates des événements peuvent rester approximatives.
+Dans **Mon compte**, la personne peut décrire son contexte et sa perception d’elle-même. Pour lancer Ambre, le serveur vérifie l’identité renseignée, trois proches, trois événements et les deux cartes complétées et enregistrées. Les champs d’identité destinés aux modèles sont limités au prénom et au contexte déclaré, dont l’âge. Les récits libres peuvent contenir les informations que la personne y écrit. Les événements acceptent des dates approximatives.
 
 Le portrait distingue déclarations et hypothèses. Ses éléments sont rattachés aux sources originales et à leur révision. Une correction ou suppression invalide les anciennes déductions ; la fiction ne devient jamais une biographie réelle. L’espace personnel ne propose plus d’articles à aimer ni de suggestions de lecture : le Worker n’embarque plus le catalogue, et les anciens articles aimés restent uniquement dans l’export du compte.
 
 Le mode de test `FREE_ACCESS_ENABLED=true` permet actuellement d’utiliser la plateforme sans paiement. Le tarif configuré pour une future activation est de 29 EUR/mois après sept jours gratuits. Le paiement dépend de la configuration Stripe.
 
-**Ambre** propose une conversation IA, avec 100 messages utilisateur ayant reçu une réponse par semaine. La présentation reste le premier message des conversations, y compris les fils existants. Elle ne consomme aucun message. L’envoi apparaît immédiatement, avec un indicateur d’attente puis une révélation progressive de la réponse validée. La dictée française du navigateur affiche un texte modifiable, sans envoi automatique ni conservation d’audio par l’application ; sa disponibilité et son service vocal dépendent du navigateur.
+**Ambre** propose une conversation IA, avec 100 messages et un bilan par mois civil, selon le fuseau de Paris. La présentation reste le premier message des conversations, y compris les fils existants. Elle ne consomme aucun message. L’envoi apparaît immédiatement, avec un indicateur d’attente puis une révélation progressive de la réponse validée. La dictée française du navigateur affiche un texte modifiable, sans envoi automatique ni conservation d’audio par l’application ; sa disponibilité et son service vocal dépendent du navigateur.
 
-Les propositions de modification du portrait, des proches et de la ligne de vie sont sourcées et modifiables avant acceptation. Les capacités sont calculées côté serveur puis revérifiées à la confirmation. Avec l’accord de conversation Ambre, des observations relationnelles explicites sur un proche déjà enregistré peuvent être consignées automatiquement. Ces citations apparaissent dans sa cartographie et restent supprimables. Ambre peut proposer des articles déjà publiés et relier leur rubrique pour les proches à ce que la personne vient de partager. Chaque réponse contient au maximum deux questions.
+Les propositions de modification du portrait, des proches et de la ligne de vie sont sourcées et modifiables avant acceptation. Les capacités sont calculées côté serveur puis revérifiées à la confirmation. Les observations relationnelles proposées sur un proche sont enregistrées dans sa fiche après acceptation. Ambre peut aussi annoter la carte d’enfance à partir des propos de la personne.
 
-La cartographie présente d’abord les pistes personnelles, puis leurs éléments d’appui, contre-indices, autres explications et questions. L’exploration des 161 repères reste accessible séparément. Ces repères ne constituent ni des diagnostics ni des probabilités cliniques validées.
+Les 161 repères du guide d’entretien orientent les questions d’Ambre. Mon enfance et Mes symptômes ont chacun leur propre banque et leur propre classement. Les bilans présentent des manifestations déclarées, leurs sources, les éléments manquants et les retours de la personne.
 
 ## Architecture
 

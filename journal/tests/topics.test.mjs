@@ -69,3 +69,23 @@ test('before the migration the page answers « pas encore disponible » and the 
  assert.deepEqual([(await h.call('/api/topics')).status,(await h.call('/api/topics')).code],[503,'topics_unavailable']);
  assert.deepEqual(await h.backend.exportData(h.env,'a'),{topics:[]});
 });
+
+test('simultaneous saves at either limit accept just one new item and export it with its owner',async()=>{
+ const h=harness();
+ const seedTopic=h.raw.prepare("INSERT INTO personal_topics(id,user_id,title,created_at,updated_at) VALUES(?,'a','Sujet fictif',0,0)");
+ for(let i=0;i<TOPIC_LIMITS.topics-1;i++)seedTopic.run('seed-'+i);
+ const topicSaves=await Promise.all(['Dernier A','Dernier B'].map(title=>h.call('/api/topics','POST',{title})));
+ assert.deepEqual(topicSaves.map(r=>r.status).sort(),[201,409]);
+ assert.equal(topicSaves.find(r=>r.status===409).code,'limit_reached');
+ const topic=topicSaves.find(r=>r.status===201).topic;
+ const seedNode=h.raw.prepare("INSERT INTO personal_topic_nodes(id,user_id,topic_id,kind,content,created_at,updated_at) VALUES(?,'a',?,'position','Position fictive',0,0)");
+ for(let i=0;i<TOPIC_LIMITS.nodes-1;i++)seedNode.run('node-'+i,topic.id);
+ const nodeSaves=await Promise.all(['Argument A','Argument B'].map(content=>h.call('/api/topics/'+topic.id+'/nodes','POST',{parent_id:'node-0',kind:'support',content})));
+ assert.deepEqual(nodeSaves.map(r=>r.status).sort(),[201,409]);
+ assert.equal(nodeSaves.find(r=>r.status===409).code,'limit_reached');
+ const exported=(await h.backend.exportData(h.env,'a')).topics;
+ assert.equal(exported.length,TOPIC_LIMITS.topics);
+ assert.deepEqual(exported.find(t=>t.id===topic.id).nodes,(await h.call('/api/topics/'+topic.id)).nodes);
+ assert.equal(exported.flatMap(t=>t.nodes).length,TOPIC_LIMITS.nodes);
+ assert.deepEqual(await h.backend.exportData(h.env,'b'),{topics:[]});
+});

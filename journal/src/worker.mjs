@@ -29,10 +29,31 @@ const all = async (env,sql,...params) => (await env.DB.prepare(sql).bind(...para
 const run = (env,sql,...params) => env.DB.prepare(sql).bind(...params).run();
 const parse = (value,fallback={}) => { try {return JSON.parse(value);} catch {return fallback;} };
 const text = (value,max=3000) => { if(typeof value!=='string'||value.length>max) error(400,'Texte invalide ou trop long.'); return value.trim(); };
+async function readLimitedText(request, maxBytes) {
+  if (Number(request.headers.get('content-length')) > maxBytes) error(413, 'Contenu trop volumineux.');
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let raw = '';
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) return raw + decoder.decode();
+      received += value.byteLength;
+      if (received > maxBytes) {
+        await reader.cancel();
+        error(413, 'Contenu trop volumineux.');
+      }
+      raw += decoder.decode(value, {stream:true});
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
 async function body(request,max=50000) {
   if(!request.headers.get('content-type')?.startsWith('application/json')) error(415,'Un contenu JSON est requis.');
-  if(Number(request.headers.get('content-length')||0)>max) error(413,'Contenu trop volumineux.');
-  const raw=await request.text(); if(raw.length>max) error(413,'Contenu trop volumineux.');
+  const raw=await readLimitedText(request,max);
   try {const v=JSON.parse(raw); if(!v||typeof v!=='object'||Array.isArray(v)) throw 0; return v;} catch {error(400,'Contenu JSON invalide.');}
 }
 export function constantEqual(a,b) {
@@ -68,8 +89,9 @@ function originCheck(request,env) {
   const expected=env.PUBLIC_ORIGIN||new URL(request.url).origin;
   if(request.headers.get('origin')!==expected) error(403,'Origine de la requête refusée.');
 }
+const sessionToken = request => request.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
 async function userFor(request,env,required=true) {
-  const token=request.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
+  const token=sessionToken(request);
   const user=token?await first(env,'SELECT u.id,u.email,u.role,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?',await digest(token),now()):null;
   if(!user&&required) error(401,'Connectez-vous pour accéder à votre journal.'); return user;
 }
@@ -116,7 +138,7 @@ export async function verifyStripeSignature(raw,header,secret,at=now()) {
   return parts.some(([k,v])=>k==='v1'&&constantEqual(signature,v));
 }
 async function webhook(request,env) {
-  const raw=await request.text(); if(raw.length>1000000) error(413,'Requête trop volumineuse.');
+  const raw=await readLimitedText(request,1000000);
   if(!await verifyStripeSignature(raw,request.headers.get('stripe-signature'),env.STRIPE_WEBHOOK_SECRET)) error(400,'Signature invalide.');
   const event=parse(raw,null); if(!event?.id||!event?.type) error(400,'Événement invalide.');
   if(await first(env,'SELECT id FROM webhook_events WHERE id=?',event.id)) return json({received:true});
@@ -207,6 +229,11 @@ async function initialPageData(request,env,ctx,key) {
   const read=async path=>{
     try {
       // Reuse the authenticated GET routes directly: no HTTP round trip or model call.
+      if(path==='/api/me'&&(key==='cartographie'||key==='symptomes')){
+        // Maps need only the owner id for drafts and versioned writes.
+        const user=await userFor(request,env,false);
+        return {status:200,body:{user:user?{id:user.id}:null}};
+      }
       const headers=new Headers(),cookie=request.headers.get('cookie');
       if(cookie)headers.set('Cookie',cookie);
       const response=await routes(new Request(new URL(path,request.url),{method:'GET',headers}),env,ctx);
@@ -225,6 +252,17 @@ async function initialPageData(request,env,ctx,key) {
   if(me.status===200&&me.body?.user)for(const [path,response] of entries)responses[path]=response;
   return {page:page.path,responses};
 }
+// Snapshot payloads are immutable. Status changes, withdrawals and replacement captures
+// change the manifest and prevent publication of a mixed account download.
+async function exportManifest(env,userId) {
+  const rows=await all(env,`SELECT s.review_id,s.captured_at,r.status,c.revision AS consent_revision
+    FROM review_snapshots s JOIN ambre_reviews r ON r.id=s.review_id AND r.user_id=s.user_id
+    JOIN chat_settings c ON c.user_id=s.user_id AND c.consent=1
+    WHERE s.user_id=? ORDER BY s.review_id`,userId);
+  const stamp=await digest(JSON.stringify([userId,rows.map(row=>[row.review_id,row.captured_at,row.status,row.consent_revision])]));
+  return {stamp,review_ids:rows.map(row=>row.review_id)};
+}
+
 async function routes(request,env,ctx) {
   const url=new URL(request.url),path=url.pathname,method=request.method;
   if(path==='/api/initial-state') {
@@ -339,7 +377,7 @@ async function routes(request,env,ctx) {
     return json({ok:true},200,{'Set-Cookie':`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});
   }
   if(path==='/api/auth/logout'&&method==='POST') {
-    const token=request.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
+    const token=sessionToken(request);
     if(token) await run(env,'DELETE FROM sessions WHERE token_hash=?',await digest(token));
     return json({ok:true},200,{'Set-Cookie':`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});
   }
@@ -429,9 +467,29 @@ async function routes(request,env,ctx) {
     const result=await stripe(env,'billing_portal/sessions','POST',{'customer':sub.customer_id,'return_url':(env.PUBLIC_ORIGIN||url.origin)+'/mon-compte/'}); return json({url:result.url});
   }
   if(path==='/api/export'&&method==='GET') {
+    const part=url.searchParams.get('part');
+    if(part && !['manifest','archive','account'].includes(part))error(400,'Partie d’export inconnue.');
+    const sessionTag=part ? await digest('account-export-v1:'+sessionToken(request)) : null;
+    if(part==='manifest')return json({owner_id:user.id,session_tag:sessionTag,...await exportManifest(env,user.id)});
+    if(part==='archive'){
+      const row=await first(env,`SELECT s.review_id,s.captured_at,s.schema_version,s.payload,r.status AS review_status,
+        CASE WHEN r.status='ready' THEN s.assessment END AS assessment
+        FROM review_snapshots s JOIN ambre_reviews r ON r.id=s.review_id AND r.user_id=s.user_id
+        JOIN chat_settings c ON c.user_id=s.user_id AND c.consent=1
+        WHERE s.user_id=? AND s.review_id=?`,user.id,url.searchParams.get('review_id')||'');
+      if(!row)error(404,'Archive indisponible. Relancez le téléchargement.','not_found');
+      return json({owner_id:user.id,session_tag:sessionTag,archive:{...row,payload:JSON.parse(row.payload),assessment:row.assessment===null?null:JSON.parse(row.assessment)}});
+    }
     const profile=await first(env,'SELECT data,consent_ai FROM profiles WHERE user_id=?',user.id),memory=await first(env,'SELECT text,proposal,version FROM memories WHERE user_id=?',user.id);
     // Liked articles of the retired catalogue stay in the export as stored (data portability).
-    return json({user,profile:{...parse(profile.data),consent_ai:Boolean(profile.consent_ai)},memory,likes:await all(env,'SELECT article_id,reason,differences,created_at,updated_at FROM article_likes WHERE user_id=? ORDER BY created_at,article_id',user.id),portrait:await portraitFor(env,user.id),...await personal.exportData(env,user.id),...await chat.exportData(env,user.id),...await cartography.exportData(env,user.id),...await symptoms.exportData(env,user.id),...await topics.exportData(env,user.id),...await change.exportData(env,user.id),...await care.exportData(env,user.id)},200,{'Content-Disposition':'attachment; filename="mon-journal-decode-ton-esprit.json"'});
+    const account={user,profile:{...parse(profile.data),consent_ai:Boolean(profile.consent_ai)},memory,likes:await all(env,'SELECT article_id,reason,differences,created_at,updated_at FROM article_likes WHERE user_id=? ORDER BY created_at,article_id',user.id),portrait:await portraitFor(env,user.id),...await personal.exportData(env,user.id),...await chat.exportData(env,user.id,{separateArchives:part==='account'}),...await cartography.exportData(env,user.id),...await symptoms.exportData(env,user.id),...await topics.exportData(env,user.id),...await change.exportData(env,user.id),...await care.exportData(env,user.id)};
+    if(part==='account'){
+      const manifest=await exportManifest(env,user.id);
+      if(!constantEqual(manifest.stamp,url.searchParams.get('stamp')))error(409,'Les archives ont changé. Relancez le téléchargement.','export_sources_changed');
+      await userFor(request,env);
+      return json({owner_id:user.id,session_tag:sessionTag,stamp:manifest.stamp,account});
+    }
+    return json(account,200,{'Content-Disposition':'attachment; filename="mon-journal-decode-ton-esprit.json"'});
   }
   if(path==='/api/account'&&method==='DELETE') {
     const data=await body(request,1000),record=await first(env,'SELECT * FROM users WHERE id=?',user.id);

@@ -28,7 +28,6 @@
       .replace('; elle indique les repères de la CIM-11 sur les événements extrêmement menaçants', '');
   }
   var NOTE_MAX = 1000;
-  var DRAFT_KEY = 'cartographie-brouillon-v1';
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -76,7 +75,7 @@
     var state = {
       answers: {}, feedback: {}, notes: { factors: {}, outcomes: {} }, resources: {}, ambreNotes: [],
       view: 'form', themesOpen: {}, open: {}, noteOpen: {}, rowOpen: {}, foldOpen: {},
-      account: null, accountReady: false, initialized: false, sessionUnavailable: false, mayImportAnonymous: false, loading: true, loadError: false, saved: false, version: 0,
+      account: null, accountReady: false, initialized: false, sessionUnavailable: false, offerAnonymousDraft: false, loading: true, loadError: false, saved: false, version: 0,
       saving: false, deleting: false, deleted: false, dirty: false, editRevision: 0, conflict: null,
       saveError: '', savedAt: null
     };
@@ -103,9 +102,12 @@
 
     /* ---- Brouillon local : rien n'est perdu au rechargement, même sans compte ---- */
     function draftKey() { return DRAFT_KEY + (state.account ? ':' + state.account.id : ''); }
-    function readDraft(key) {
+    function storedDraft(key) {
+      try { return window.localStorage.getItem(key); } catch (e) { return null; }
+    }
+    function readDraft(serialized) {
       try {
-        var d = JSON.parse(window.localStorage.getItem(key || draftKey()) || 'null');
+        var d = JSON.parse(serialized);
         if (!d || typeof d !== 'object') return false;
         var known = function (obj, index) { var out = {}; Object.keys(obj || {}).forEach(function (k) { if (index[k]) out[k] = obj[k]; }); return out; };
         var prot = {}; (data.protections || []).forEach(function (x) { prot[x.id] = true; });
@@ -120,12 +122,30 @@
         else window.localStorage.removeItem(draftKey());
       } catch (e) { /* stockage indisponible : la page reste utilisable */ }
     }
-    function clearDraft() { try { window.localStorage.removeItem(draftKey()); if (state.account) window.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* idem */ } }
+    function clearDraft() { try { window.localStorage.removeItem(draftKey()); } catch (e) { /* idem */ } }
+
+    // Ownership of a browser draft is unknown until the person chooses to import it.
+    var importedDraft = null;
+    function importAnonymousDraft() {
+      var original = storedDraft(DRAFT_KEY);
+      confirmDialog('Ajouter le brouillon à ce compte ?', 'Confirmez que ces réponses saisies sans connexion sont les vôtres. Elles seront enregistrées dans votre compte et pourront être utilisées par Ambre.', 'Ajouter à mon compte').then(function (yes) {
+        if (!yes || !state.offerAnonymousDraft || !state.accountReady || state.dirty || state.saved) return;
+        // Another tab may have edited the draft since the confirmation opened.
+        if (!original || original !== storedDraft(DRAFT_KEY)) { state.offerAnonymousDraft = Boolean(storedDraft(DRAFT_KEY)); renderSave(); return; }
+        state.offerAnonymousDraft = false;
+        if (readDraft(original) && hasContent()) {
+          importedDraft = original;
+          changed();
+          save();
+        }
+        renderAll();
+      });
+    }
 
     /* ---- Enregistrement sérialisé et conflits explicites ---- */
     var saveTimer = null, savePromise = Promise.resolve();
     function changed() {
-      state.editRevision++; state.dirty = true; state.deleted = false;
+      state.editRevision++; state.dirty = true; state.deleted = false; state.offerAnonymousDraft = false;
       if (!state.conflict && !state.loadError) state.saveError = '';
       writeDraft(); renderSave();
       clearTimeout(saveTimer);
@@ -179,6 +199,12 @@
       savePromise = api('PUT', '', { answers: state.answers, feedback: state.feedback, notes: state.notes, resources: state.resources, locked: Boolean(hasContent()), consent: true, version: state.version })
         .then(function (j) {
           applyServer(j, true); state.dirty = state.editRevision !== revision;
+          if (importedDraft !== null) {
+            try {
+              if (storedDraft(DRAFT_KEY) === importedDraft) window.localStorage.removeItem(DRAFT_KEY);
+            } catch (e) { /* conserver le brouillon si le stockage est indisponible */ }
+            importedDraft = null;
+          }
           if (state.dirty) writeDraft(); else clearDraft();
         })
         .catch(function (e) {
@@ -219,13 +245,13 @@
         // Resources no longer have controls here: always retain the current stored values.
         if (remote.cartographie) state.resources = remote.cartographie.resources || {};
         applyServer(remote, true); state.dirty = true; state.editRevision++;
-      } else { applyServer(remote, false); state.dirty = false; state.deleted = !remote.cartographie; clearDraft(); }
+      } else { applyServer(remote, false); importedDraft = null; state.dirty = false; state.deleted = !remote.cartographie; clearDraft(); }
       state.conflict = null; state.saveError = ''; renderAll();
       if (keepLocal) { writeDraft(); save(); }
     }
     function clearAnswers() {
       state.answers = {}; state.feedback = {}; state.resources = {}; state.notes = { factors: {}, outcomes: {} };
-      state.ambreNotes = []; state.open = {}; state.noteOpen = {}; state.saved = false; state.version = 0;
+      state.ambreNotes = []; state.open = {}; state.noteOpen = {}; state.saved = false; state.version = 0; importedDraft = null;
       state.dirty = false; state.deleted = true; state.conflict = null; state.saveError = ''; clearDraft();
     }
     function removeSaved() {
@@ -290,6 +316,7 @@
           actions.appendChild(el('button', { type: 'button', className: 'carto-btn', onclick: function () { resolveConflict(true); } }, ['Garder mes réponses affichées']));
         } else actions.appendChild(el('button', { type: 'button', className: 'carto-btn', onclick: fetchConflict }, ['Recharger la version enregistrée']));
       } else if (state.loadError) actions.appendChild(el('button', { type: 'button', className: 'carto-btn', onclick: loadAccountMap }, ['Réessayer le chargement']));
+      else if (state.offerAnonymousDraft) actions.appendChild(el('button', { type: 'button', className: 'carto-btn', onclick: importAnonymousDraft }, ['Reprendre mon brouillon de cet appareil']));
       else if (state.saveError && state.dirty) actions.appendChild(el('button', { type: 'button', className: 'carto-btn', onclick: save }, ['Réessayer l’enregistrement']));
       if (actions.children.length) saveBox.appendChild(actions);
     }
@@ -664,14 +691,11 @@
     function loadAccountMap() {
       state.loading = true; state.loadError = false; state.saveError = ''; renderSave();
       return api('GET').then(function (j) {
-        // Import the local anonymous draft only after an empty account is confirmed.
-        // A failed GET must never present another storage scope as this account's map.
-        if (!j.cartographie && state.mayImportAnonymous && !state.dirty && !hasContent()) readDraft(DRAFT_KEY);
-        state.mayImportAnonymous = false;
+        state.offerAnonymousDraft = !j.cartographie && !state.dirty && !hasContent() && Boolean(storedDraft(DRAFT_KEY));
         if (state.dirty && j.cartographie) {
           state.conflict = { remote: j };
           state.saveError = 'Des réponses sont déjà enregistrées. Vos réponses ici sont conservées : choisissez la version à garder.';
-        } else if (j.cartographie) { applyServer(j, false); clearDraft(); }
+        } else if (j.cartographie) { applyServer(j, false); }
         else if (hasContent()) { state.dirty = true; state.editRevision++; }
         state.accountReady = true;
       }).catch(function () { state.loadError = true; state.saveError = 'Impossible de charger vos réponses. Vos modifications restent sur cet appareil ; réessayez avant de les enregistrer.'; })
@@ -679,7 +703,7 @@
     }
     function openAnonymous(unavailable) {
       state.sessionUnavailable = Boolean(unavailable);
-      readDraft(DRAFT_KEY);
+      readDraft(storedDraft(DRAFT_KEY));
       state.loading = false; state.initialized = true; renderAll();
     }
     request('/api/me', { credentials: 'same-origin' }).then(function (r) {
@@ -688,10 +712,7 @@
     }).then(function (me) {
       if (!me || !me.user) { openAnonymous(false); return; }
       state.account = me.user;
-      // An account draft has priority. An anonymous draft may still seed an
-      // empty account, as before, but is never painted during the session check.
-      if (readDraft()) { state.dirty = true; state.editRevision++; }
-      else state.mayImportAnonymous = true;
+      if (readDraft(storedDraft(draftKey()))) { state.dirty = true; state.editRevision++; }
       return loadAccountMap();
     }).catch(function () { openAnonymous(true); });
 
@@ -703,18 +724,30 @@
     renderAll();
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
+  function initialize() {
     var root = document.querySelector('[data-cartographie-app]');
-    if (!root || !window.Cartographie) return;
+    if (!root) return;
+    function showRetry(retry) {
+      var status = root.querySelector('[data-loading-status]');
+      status.hidden = false; status.textContent = 'Impossible de charger les questions. ';
+      status.appendChild(el('button', { type: 'button', onclick: retry, text: 'Réessayer' }));
+    }
+    function reload() { window.location.reload(); }
+    if (!window.Cartographie) { showRetry(reload); return; }
     var node = document.getElementById('cartographie-data');
     function start(data) { if (!data || !Array.isArray(data.factors) || !Array.isArray(data.links)) throw new Error('Invalid map'); app(root, data); }
-    if (!node.getAttribute('data-src')) { start(JSON.parse(node.textContent)); return; }
+    if (!node.getAttribute('data-src')) {
+      if (window.CartographieEnfance) { start(window.CartographieEnfance); return; }
+      showRetry(reload);
+      return;
+    }
     function load() {
       fetch(node.getAttribute('data-src'), { credentials: 'same-origin', cache: 'force-cache' }).then(function (r) { if (!r.ok) throw new Error('Map unavailable'); return r.json(); }).then(start).catch(function () {
-        var status = root.querySelector('[data-loading-status]'); status.hidden = false; status.textContent = 'Impossible de charger les questions. ';
-        status.appendChild(el('button', { type: 'button', onclick: load, text: 'Réessayer' }));
+        showRetry(load);
       });
     }
     load();
-  });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize);
+  else initialize();
 })();

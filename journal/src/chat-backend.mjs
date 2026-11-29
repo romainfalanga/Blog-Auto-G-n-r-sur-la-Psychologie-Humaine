@@ -1,4 +1,4 @@
-import {snapshotStorageAvailable,readSnapshotSource,snapshotPresenceGuard,snapshotPersonCorpus,INTERFACE_LABELS,readReviewSnapshot,storeReviewSnapshot,snapshotPage,exportReviewSnapshots,snapshotLabels,snapshotChunks,validateSnapshotChunk,SNAPSHOT_CHUNK_SCHEMA,snapshotSafetyContext} from './review-snapshot.mjs';
+import {snapshotModelSections,SNAPSHOT_MODEL_VERSION,snapshotStorageAvailable,readSnapshotSource,snapshotPresenceGuard,snapshotPersonCorpus,INTERFACE_LABELS,readReviewSnapshot,storeReviewSnapshot,snapshotPage,exportReviewSnapshots,snapshotLabels,snapshotChunks,validateSnapshotChunk,SNAPSHOT_CHUNK_SCHEMA,snapshotSafetyContext} from './review-snapshot.mjs';
 import {buildClinicalAssessment} from './clinical-assessment.mjs';
 import {readCompanionReadiness,companionReadinessSql,requireCompanionGenerationAccess} from './companion-readiness.mjs';
 import {readMonthlyQuotas,parisMonth,monthlyAvailableSql,reservedUsageSql} from './monthly-quotas.mjs';
@@ -642,7 +642,7 @@ export function createChatBackend({error,json,text,body,now,random,personal:base
  // exported; past a size budget the exact stage inputs of older traces are left out
  // (and counted) so the export stays within Worker memory.
  const EXPORT_PAGE=200,EXPORT_TRACE_BYTES=16*1024*1024;
- async function exportData(env,userId){
+ async function exportData(env,userId,{separateArchives=false}={}){
   const started=now(),traces=[],messages=[],reviews=[],traceCoverage={total:0,with_exact_inputs:0,summarized_by_retention:0,exact_inputs_omitted_for_size:0};let budget=EXPORT_TRACE_BYTES;
   for(let cursor=null;;){
    const page=await all(env,`SELECT turn_id,created_at,length(trace) AS size,json_extract(trace,'$.details.compacted') AS compacted FROM chat_turn_traces WHERE user_id=?${cursor?' AND (created_at<? OR (created_at=? AND turn_id<?))':''} ORDER BY created_at DESC,turn_id DESC LIMIT ?`,userId,...(cursor?[cursor.created_at,cursor.created_at,cursor.turn_id]:[]),EXPORT_PAGE);
@@ -662,7 +662,7 @@ export function createChatBackend({error,json,text,body,now,random,personal:base
    const page=await reviewTable(()=>all(env,`SELECT id,kind,status,content,error_code,sources,created_at,completed_at${columns?',digest,feedback':''} FROM ambre_reviews WHERE user_id=?${cursor?' AND (created_at<? OR (created_at=? AND id<?))':''} ORDER BY created_at DESC,id DESC LIMIT ?`,userId,...(cursor?[cursor.created_at,cursor.created_at,cursor.id]:[]),EXPORT_PAGE),[]);
    reviews.push(...page.map(reviewRow));if(page.length<EXPORT_PAGE)break;cursor=page.at(-1);
   }
-  return {review_snapshots:await exportReviewSnapshots(env,userId).catch(e=>fail(e.status||500,e.message,e.code)),chat_memory:await first(env,'SELECT summary,through_turn,turns_covered,updated_at FROM chat_memory WHERE user_id=?',userId),chat_traces:traces,chat_consent:Boolean((await first(env,'SELECT consent FROM chat_settings WHERE user_id=?',userId))?.consent),chat_messages:messages,chat_proposals:(await all(env,'SELECT * FROM chat_proposals WHERE user_id=? ORDER BY created_at,id',userId)).map(proposalRow),ambre_reviews:reviews,ambre_review_thread:await exportThread(env,userId,columns),chat_export_coverage:{complete:true,started_at:started,page_size:EXPORT_PAGE,consistency:'Lecture paginée, sans instantané transactionnel. Toutes les traces, tous les messages conservés et tous les bilans sont inclus.',included:{chat_traces:traces.length,chat_messages:messages.length,ambre_reviews:reviews.length},traces:{...traceCoverage,exact_inputs_byte_budget:EXPORT_TRACE_BYTES,note:'Les entrées exactes sont conservées 30 jours (200 derniers échanges au plus), puis résumées. Au-delà du budget de taille de l’export, les entrées exactes des traces les plus anciennes sont omises et comptées ici ; elles restent consultables dans Paramètres.'}}};
+  return {...(separateArchives?{}:{review_snapshots:await exportReviewSnapshots(env,userId).catch(e=>fail(e.status||500,e.message,e.code))}),chat_memory:await first(env,'SELECT summary,through_turn,turns_covered,updated_at FROM chat_memory WHERE user_id=?',userId),chat_traces:traces,chat_consent:Boolean((await first(env,'SELECT consent FROM chat_settings WHERE user_id=?',userId))?.consent),chat_messages:messages,chat_proposals:(await all(env,'SELECT * FROM chat_proposals WHERE user_id=? ORDER BY created_at,id',userId)).map(proposalRow),ambre_reviews:reviews,ambre_review_thread:await exportThread(env,userId,columns),chat_export_coverage:{complete:true,started_at:started,page_size:EXPORT_PAGE,consistency:'Lecture paginée, sans instantané transactionnel. Toutes les traces, tous les messages conservés et tous les bilans sont inclus.',included:{chat_traces:traces.length,chat_messages:messages.length,ambre_reviews:reviews.length},traces:{...traceCoverage,exact_inputs_byte_budget:EXPORT_TRACE_BYTES,note:'Les entrées exactes sont conservées 30 jours (200 derniers échanges au plus), puis résumées. Au-delà du budget de taille de l’export, les entrées exactes des traces les plus anciennes sont omises et comptées ici ; elles restent consultables dans Paramètres.'}}};
  }
  // Lot A5-P1: the review thread as Ambre receives it at a point (3 000 characters), with its prose.
  async function exportThread(env,userId,columns){
@@ -1017,7 +1017,7 @@ const REVIEW_FINAL=['prerequisites_required','quota_reservation_missing','consen
      }
     }
    }
-   const captured=snapshotRow?.payload.sections,presence=snapshotRow?snapshotPresenceGuard(snapshotRow.payload,userId):null,chunks=snapshotRow?snapshotChunks(snapshotRow.payload):null;
+   const captured=snapshotRow?snapshotModelSections(snapshotRow.payload):null,presence=snapshotRow?snapshotPresenceGuard(snapshotRow.payload,userId):null,chunks=snapshotRow?snapshotChunks(snapshotRow.payload):null;
    const context=captured?{people:captured.people||[],events:captured.events||[],subject:captured.profile?.[0]?.self_data||{}}:await personal.context(env,userId);
    const bundle=captured?{data:{kind:review.kind,available:{snapshot:{done:true}},sources:[],people:[],events:[],coverage:{complete:true},...snapshotSafetyContext(snapshotRow.payload)},meta:{snapshot_id:review.id,snapshot_schema_version:1,snapshot_captured_at:snapshotRow.captured_at,symptom_map_revision:null,blocks_total:chunks.length,...(snapshotRow.payload.omitted?{omitted:snapshotRow.payload.omitted.map(x=>x.section)}:{})},changeState:await readChangeState(env,userId),refs:[]}:await reviewContext(env,userId,review,context);
    if(!captured)bundle.meta.blocks_total=0;
@@ -1052,9 +1052,14 @@ const REVIEW_FINAL=['prerequisites_required','quota_reservation_missing','consen
    const call=(options)=>reviewCall(env,{userId,review,held,deadline,mapRevision:meta.symptom_map_revision,snapshot:Boolean(snapshotRow),presence,...options});
    // The draft is saved under the same guard as the publication: a plan or context change between
    // two calls ends the review before the next call is bought.
-   const keep=async next=>{if(!columns)return;const saved=await run(env,`UPDATE ambre_reviews SET stage=?,draft=? WHERE ${held} AND ${cas.sql}`,next,JSON.stringify(draft),review.id,review.lease_token,...cas.args);if(!saved.meta.changes)throw Object.assign(new Error('lease lost'),{code:await first(env,`SELECT 1 AS held FROM ambre_reviews WHERE ${held}`,review.id,review.lease_token)?await casFailure():'lease_lost'});};
+   const keep=async next=>{if(!columns)return;const saved=await run(env,`UPDATE ambre_reviews SET stage=?,draft=? WHERE ${held} AND ${cas.sql}`,next,JSON.stringify(snapshotRow?{...draft,model_projection:SNAPSHOT_MODEL_VERSION}:draft),review.id,review.lease_token,...cas.args);if(!saved.meta.changes)throw Object.assign(new Error('lease lost'),{code:await first(env,`SELECT 1 AS held FROM ambre_reviews WHERE ${held}`,review.id,review.lease_token)?await casFailure():'lease_lost'});};
    let usage=addUsage(draft?.usage,null);
    if(snapshotRow){
+    // An older intermediate result may quote account fields from a previous
+    // projection. Re-read the immutable inputs, keeping billed usage.
+    if(draft&&draft.model_projection!==SNAPSHOT_MODEL_VERSION){
+     draft={usage};stage='write';await keep(stage);
+    }
     let completed=Array.isArray(draft?.snapshot_chunks)?draft.snapshot_chunks:[];
     if(completed.length>chunks.length||completed.some((x,i)=>x.index!==i))throw Object.assign(Error('Invalid snapshot progress'),{code:'invalid_response'});
     // The stored stage column only accepts write, check, rewrite and done (0023 CHECK constraint):
@@ -1067,9 +1072,9 @@ const REVIEW_FINAL=['prerequisites_required','quota_reservation_missing','consen
      if(block.adjusted)await countMetric(env,now(),'review_chunk_adjusted');
      completed.push(block);draft={...(draft||{}),snapshot_id:review.id,snapshot_chunks:completed,phase:completed.length<chunks.length?'reading':'write',usage};progressed=true;await keep(stage);
     }
-    const synopsis={snapshot_id:review.id,captured_at:snapshotRow.captured_at,safety_signal:signal,...(snapshotRow.payload.omitted?{omitted:snapshotRow.payload.omitted}:{}),...(data.map_safety?{map_safety:data.map_safety}:{}),coverage:{complete:true,analyzed_blocks:completed.length,total_blocks:chunks.length,method:'Chaque élément complet est analysé dans un bloc ; synthèse fondée sur leurs résumés avec provenance.'},blocks:completed};
+    const synopsis={snapshot_id:review.id,captured_at:snapshotRow.captured_at,safety_signal:signal,...(snapshotRow.payload.omitted?{omitted:snapshotRow.payload.omitted}:{}),...(data.map_safety?{map_safety:data.map_safety}:{}),coverage:{complete:true,analyzed_blocks:completed.length,total_blocks:chunks.length,method:'Chaque bloc couvre les champs autorisés pour la rédaction. La synthèse utilise leurs résumés sourcés.'},blocks:completed};
     if(JSON.stringify(synopsis).length>40000)throw Object.assign(Error('La synthèse complète dépasse la limite autorisée ; aucun bilan partiel publié.'),{code:'snapshot_analysis_limit'});
-    payload='Instantané privé intégral analysé par blocs ; rédige la synthèse de tous les blocs, sans présenter les résumés comme un diagnostic. Blocs, instantané, résumés et vérification des citations sont des étapes internes : ne les mentionne jamais à la personne, ni dans content ni dans chat_message ; parle de ce qu’elle a renseigné (ses pages, ses réponses, ses récits) : '+JSON.stringify(synopsis);
+    payload='Données autorisées de l’instantané privé analysées par blocs. Rédige la synthèse de tous les blocs, sans présenter les résumés comme un diagnostic. Blocs, instantané, résumés et vérification des citations sont des étapes internes : ne les mentionne jamais à la personne, ni dans content ni dans chat_message ; parle de ce qu’elle a renseigné (ses pages, ses réponses, ses récits) : '+JSON.stringify(synopsis);
     meta.snapshot_coverage=synopsis.coverage;
    }
    while(stage!=='publish'){

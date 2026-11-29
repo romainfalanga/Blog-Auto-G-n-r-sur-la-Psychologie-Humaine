@@ -8,10 +8,13 @@
 <link rel="preload" href="{{ $json.RelPermalink }}" as="fetch" crossorigin="anonymous">
 <script id="cartographie-data" type="application/json" data-src="{{ $json.RelPermalink }}">{}</script>
 {{ else }}
-<script id="cartographie-data" type="application/json">{{ .Site.Data.cartographie | jsonify | safeJS }}</script>
+{{ $childhood := resources.FromString "data/enfance/cartographie.js" (printf "window.CartographieEnfance = %s;" (.Site.Data.cartographie | jsonify)) | fingerprint "sha256" }}
+<script id="cartographie-data" defer src="{{ $childhood.RelPermalink }}"></script>
 {{ end }}
-<script>{{ readFile "static/js/cartographie.js" | safeJS }}</script>
-<script>{{ readFile "static/js/cartographie-ui.js" | safeJS }}</script>
+{{ $engine := resources.FromString "js/cartographie-moteur.js" (readFile "static/js/cartographie.js") | minify | fingerprint "sha256" }}
+{{ $interface := resources.FromString "js/cartographie-interface.js" (readFile "static/js/cartographie-ui.js") | minify | fingerprint "sha256" }}
+<script defer src="{{ $engine.RelPermalink }}"></script>
+<script defer src="{{ $interface.RelPermalink }}"></script>
 {{ end }}
 {{ define "main" }}
 {{ $symptoms := eq .Params.dataset "symptomes" }}

@@ -6,37 +6,31 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const data=JSON.parse(fs.readFileSync(path.join(root,'data/cartographie.json'),'utf8'));
-const source=fs.readFileSync(path.join(root,'static/js/cartographie-ui.js'),'utf8');
-const template=fs.readFileSync(path.join(root,'layouts/_default/cartographie.html'),'utf8');
-const renderTemplate=input=>input.replace(/{{ if \$symptoms }}[\s\S]*?{{ else }}([\s\S]*?){{ end }}/g,'$1').replace(/{{ if \$symptoms }}[\s\S]*?{{ end }}/g,'').replace(/{{ \$title }}/g,'Mon enfance').replace(/{{[^}]*}}/g,match=>match.includes('jsonify')?JSON.stringify(data):match.includes('safeJS')&&match.includes('readFile')?fs.readFileSync(path.join(root,match.match(/readFile "([^"]+)"/)[1]),'utf8'):match.includes('readFile')?'test':'');
-// Match the real page: data and both inline scripts execute in the head, before the app exists.
-const head=renderTemplate(template.slice(0,template.indexOf('{{ define "main" }}')));
-const markup=renderTemplate(template.slice(template.indexOf('<div class="container-wide carto" data-cartographie-app'),template.lastIndexOf('{{ end }}')));
-const document='<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/site-system.css"><link rel="stylesheet" href="/css/style.css">'+head+'</head><body><header style="height:130px">Décode ton esprit</header><main id="main-content">'+markup+'</main></body></html>';
+const {childhoodHTML,symptomsHTML,asset}=require('./fixtures/built-map.cjs');
 const fixture=(answers={},version=1)=>({answers,version,feedback:{},notes:{factors:{},outcomes:{}},resources:{prot_amities:1},ambre_notes:[],updated_at:1794830400,consent:true,locked:true});
 const pause=()=>{let resolve;const promise=new Promise(done=>{resolve=done});return {promise,resolve}};
 
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined});let passed=0;
  async function pageFor(options={}){
+  const draftKey=options.symptoms?'symptomes-brouillon-v2':'cartographie-brouillon-v1';
+  const document=options.symptoms?symptomsHTML:childhoodHTML;
   const context=await browser.newContext({viewport:{width:options.width||1440,height:1000},...(options.touch?{hasTouch:true,isMobile:true}:{})}),page=await context.newPage();
   const server={account:options.anonymous?null:{id:'synthetic-member'},map:options.map||null,puts:[],requests:[],meRequests:0,errors:[],beforePut:null,beforeMe:options.beforeMe||null,meFailure:Boolean(options.meFailure),beforeGet:options.beforeGet||null,getFailure:Boolean(options.getFailure),deleteFailure:false,putFailure:false,inflight:0,maxInflight:0};
   page.on('pageerror',error=>server.errors.push(error.message));page.on('dialog',dialog=>{server.errors.push('native dialog: '+dialog.message());dialog.dismiss()});
   // Confirmations are a site window now: accept each one as soon as it opens, and never expect a browser dialog.
-  await page.addInitScript(()=>new MutationObserver(()=>{const confirm=document.querySelector('dialog.carto-confirm[open] [data-confirm]');if(confirm)confirm.click()}).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['open']}));
+  if(options.autoConfirm!==false)await page.addInitScript(()=>new MutationObserver(()=>{const confirm=document.querySelector('dialog.carto-confirm[open] [data-confirm]');if(confirm)confirm.click()}).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['open']}));
   if(options.accountDraft)await page.addInitScript(draft=>localStorage.setItem('cartographie-brouillon-v1:synthetic-member',JSON.stringify(draft)),options.accountDraft);
-  if(options.draft)await page.addInitScript(draft=>{if(!sessionStorage.getItem('draft-seeded')){localStorage.setItem('cartographie-brouillon-v1',JSON.stringify(draft));sessionStorage.setItem('draft-seeded','1')}},options.draft);
+  if(options.draft)await page.addInitScript(({draft,key})=>{if(!sessionStorage.getItem('draft-seeded')){localStorage.setItem(key,JSON.stringify(draft));sessionStorage.setItem('draft-seeded','1')}},{draft:options.draft,key:draftKey});
   const initial=options.initial;const initialText=typeof initial==='string'?initial:JSON.stringify(initial);
   const snapshotScript='<script>document.addEventListener("DOMContentLoaded",function(){function snapshot(){return {loading:document.querySelector("[data-cartographie-app]").dataset.loading,loaderVisible:!document.querySelector("[data-loading-status]").hidden,selected:Array.from(document.querySelectorAll("[data-level][aria-pressed=true]")).map(n=>[n.closest("[data-factor]").dataset.factor,n.dataset.level])};}window.cartoAtReady=snapshot();requestAnimationFrame(function(){window.cartoAtFrame=snapshot();});});</script>';
   const html=document.replace('</head>',(initialText?'<script id="cartographie-initial" type="application/json">'+initialText.replace(/</g,'\\u003c')+'</script>':'')+'</head>').replace('</body>',snapshotScript+'</body>');
   await page.route('https://carto.test/**',async route=>{
    const request=route.request(),url=new URL(request.url()),method=request.method();
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
-   if(url.pathname.startsWith('/css/'))return route.fulfill({contentType:'text/css',body:fs.readFileSync(path.join(root,'static',url.pathname),'utf8')});
-   if(url.pathname==='/js/cartographie.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(root,'static/js/cartographie.js'),'utf8')});
-   if(url.pathname==='/js/cartographie-ui.js')return route.fulfill({contentType:'application/javascript',body:source});
+   if(/^\/(?:css|js|data|images)\//.test(url.pathname))return asset(route,url.pathname);
    if(url.pathname==='/api/me'){server.meRequests++;if(server.beforeMe)await server.beforeMe();if(server.meFailure)return route.abort('failed');return route.fulfill({contentType:'application/json',body:JSON.stringify({user:server.account})});}
-   if(url.pathname==='/api/cartographie'){
+   if(url.pathname===(options.symptoms?'/api/symptomes':'/api/cartographie')){
     server.requests.push(method);
     if(method==='GET'){if(server.beforeGet)await server.beforeGet();if(server.getFailure)return route.fulfill({status:503,json:{error:'Chargement indisponible.'}});return route.fulfill({json:{cartographie:server.map}})}
     if(method==='PUT'){
@@ -202,14 +196,68 @@ const pause=()=>{let resolve;const promise=new Promise(done=>{resolve=done});ret
   await check('typing during a retry GET keeps local edits and requires an explicit conflict choice',async()=>{
    const {page,context,server}=await pageFor({getFailure:true,map:fixture({critique:1})});const pending=pause();server.beforeGet=()=>pending.promise;server.getFailure=false;await page.getByRole('button',{name:'Réessayer le chargement',exact:true}).click();await select(page,'abus_physique',1);pending.resolve();await page.getByRole('button',{name:'Garder mes réponses affichées',exact:true}).waitFor();assert.equal(server.puts.length,0);assert.equal(await page.locator('[data-factor="abus_physique"] [data-level="1"]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('.carto-theme-panel[open]').count(),1);assert.equal(await page.locator('[data-factor="abus_physique"] [data-level="1"]').evaluate(node=>node===document.activeElement),true);assert.deepEqual(server.errors,[]);await context.close();
   });
-  await check('an anonymous draft seeds only a confirmed empty account and survives an initial map error',async()=>{
-   const draft={answers:{critique:2},notes:{factors:{critique:'LOCAL DRAFT'},outcomes:{}}};const {page,context,server}=await pageFor({draft,getFailure:true});assert.equal(await page.locator('[data-level][aria-pressed="true"]').count(),0);assert.equal(await page.getByText('LOCAL DRAFT').count(),0);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('cartographie-brouillon-v1')).answers.critique),2);server.getFailure=false;await page.getByRole('button',{name:'Réessayer le chargement',exact:true}).click();await saved(page);assert.equal(server.map.answers.critique,2);assert.equal(server.map.notes.factors.critique,'LOCAL DRAFT');assert.equal(server.puts.length,1);assert.deepEqual(server.errors,[]);await context.close();
+  for(const symptoms of [false,true])await check((symptoms?'Symptoms':'Childhood')+' draft survives a failed load and transfers only after confirmation',async()=>{
+   const factor=symptoms?require('../data/symptomes_interface.json').factors[0].id:'critique';
+   const draft={answers:{[factor]:1},notes:{factors:{[factor]:'LOCAL DRAFT'},outcomes:{}}};
+   const {page,context,server}=await pageFor({draft,getFailure:true,autoConfirm:false,symptoms});
+   const key=symptoms?'symptomes-brouillon-v2':'cartographie-brouillon-v1';
+   const transfer=page.getByRole('button',{name:'Reprendre mon brouillon de cet appareil'});
+   assert.equal(await transfer.count(),0);
+   server.getFailure=false;
+   await page.getByRole('button',{name:'Réessayer le chargement',exact:true}).click();
+   await transfer.waitFor();
+   assert.equal(await page.locator('[data-level][aria-pressed="true"]').count(),0);
+   assert.equal(await page.getByText('LOCAL DRAFT').count(),0);
+   assert.equal(server.puts.length,0);
+   await transfer.click();
+   await page.locator('dialog[open]').getByRole('button',{name:'Annuler'}).click();
+   assert.equal(server.puts.length,0);
+   assert.equal(await page.getByText('LOCAL DRAFT').count(),0);
+   server.putFailure=true;
+   await transfer.click();
+   await page.getByRole('button',{name:'Ajouter à mon compte',exact:true}).click();
+   await page.getByRole('button',{name:'Réessayer l’enregistrement'}).waitFor();
+   assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),key),draft);
+   server.putFailure=false;
+   await page.getByRole('button',{name:'Réessayer l’enregistrement'}).click();
+   await saved(page);
+   assert.equal(server.map.notes.factors[factor],'LOCAL DRAFT');
+   assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
+   assert.deepEqual(server.errors,[]);await context.close();
+  });
+  await check('keeping the server version after an import conflict preserves the anonymous draft',async()=>{
+   const draft={answers:{critique:1}};
+   const {page,context,server}=await pageFor({draft});
+   server.map=fixture({migration:1});
+   await page.getByRole('button',{name:'Reprendre mon brouillon de cet appareil'}).click();
+   await page.getByRole('button',{name:'Charger la version enregistrée',exact:true}).click();
+   await saved(page);
+   await select(page,'abus_physique',1);await saved(page);
+   assert.deepEqual(server.map.answers,{migration:1,abus_physique:1});
+   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('cartographie-brouillon-v1'))),draft);
+   assert.deepEqual(server.errors,[]);await context.close();
+  });
+  await check('a different account can use its map without importing or clearing a local anonymous draft',async()=>{
+   const draft={answers:{critique:1},notes:{factors:{critique:'ANONYMOUS NOTE'},outcomes:{}}};
+   const {page,context,server}=await pageFor({draft,map:fixture({migration:1})});
+   await saved(page);
+   assert.equal(await page.getByRole('button',{name:'Reprendre mon brouillon de cet appareil'}).count(),0);
+   await select(page,'abus_physique',1);await saved(page);
+   assert.deepEqual(server.map.answers,{migration:1,abus_physique:1});
+   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('cartographie-brouillon-v1'))),draft);
+   server.account={id:'other-synthetic-member'};server.map=null;
+   await page.reload();
+   await page.getByRole('button',{name:'Reprendre mon brouillon de cet appareil'}).waitFor();
+   await select(page,'migration',0);await saved(page);
+   assert.deepEqual(server.map.answers,{migration:0});
+   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('cartographie-brouillon-v1'))),draft);
+   assert.deepEqual(server.errors,[]);await context.close();
   });
   await check('failed initial GET blocks upload and exposes a working reload action',async()=>{
    const {page,context,server}=await pageFor({getFailure:true});await select(page,'abus_physique',1);await page.waitForTimeout(900);assert.equal(server.puts.length,0);server.getFailure=false;await page.getByRole('button',{name:'Réessayer le chargement',exact:true}).click();await saved(page);assert.equal(server.puts.length,1);assert.equal(server.map.answers.abus_physique,1);assert.deepEqual(server.errors,[]);await context.close();
   });
   for(const width of [1440,390,320])await check('left-aligned choices, associations ordered by experiences and sources at '+width+'px',async()=>{
-   const {page,context,server}=await pageFor({width,anonymous:true});assert.equal(await page.evaluate(()=>window.scrollY),0,'the page does not scroll on load');if(width<901){await page.locator('[data-tab="results"]').click();assert.equal(await page.evaluate(()=>window.scrollY),0,'switching tab at the top does not scroll');await page.locator('[data-tab="form"]').click();assert.equal(await page.evaluate(()=>window.scrollY),0)}await select(page,'critique',1);await select(page,'abus_sexuel',1);await select(page,'abus_physique',1);const edges=await page.locator('[data-factor="abus_physique"]').evaluate(row=>['.carto-factor-label','.carto-choices','.carto-factor-links .carto-note-add'].map(selector=>Math.round(row.querySelector(selector).getBoundingClientRect().x)));assert.ok(Math.max(...edges)-Math.min(...edges)<2,'the question, its answers and the explanation button share one left edge: '+edges);assert.equal(await page.locator('.carto-filters').count(),0);assert.equal(await page.locator('.carto-domain-bar').count(),0);assert.equal(await page.locator('.carto-answer-help,.carto-home-intro,.carto-lead,.carto-reading-guide,.carto-coverage,.carto-mobile-bar').count(),0);if(width<901)await page.locator('[data-tab="results"]').click();assert.equal(await page.locator('.carto-summary-title').count(),0);assert.equal(await page.locator('[data-tab="results"]').innerText(),'Ce qui en ressort');assert.ok(await page.locator('.carto-card').count()>0);const counts=await page.locator('article.carto-card').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.associated)));assert.ok(Math.max(...counts)>1,'several experiences can be associated with one subject');const contextual=new Set(data.outcomes.filter(o=>o.contextual_only).map(o=>o.label));const titles=await page.locator('.carto-card-title').allInnerTexts();assert.ok(!titles.some(t=>contextual.has(t)),'contextual subjects are not displayed');const shown=await page.locator('article.carto-card[data-section="top"]').evaluateAll(nodes=>nodes.map(node=>node.dataset.outcome));const expected=await page.evaluate(()=>{const d=JSON.parse(document.getElementById('cartographie-data').textContent);return window.Cartographie.compute(d,{critique:1,abus_sexuel:1,abus_physique:1},{}).sections.top.map(r=>r.outcome.id)});assert.deepEqual(shown,expected,'the five first cards follow the shared ranking');assert.equal(await page.locator('.carto-rank-note').count(),1);assert.equal(await page.getByText('Repère de contexte').count(),0);assert.equal(await page.locator('.carto-tier-title').count(),0);assert.equal(await page.locator('details.carto-tier').count(),0);await page.locator('.carto-detail').first().click();assert.equal(await page.locator('[data-results] .carto-sources,[data-results] .carto-kind').count(),0);assert.ok(await page.locator('.carto-link-text').count()>0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:path.resolve(root,'../cartographie-review-'+width+'.png'),fullPage:true});assert.deepEqual(server.errors,[]);await context.close();
+   const {page,context,server}=await pageFor({width,anonymous:true});assert.equal(await page.evaluate(()=>window.scrollY),0,'the page does not scroll on load');if(width<901){await page.locator('[data-tab="results"]').click();assert.equal(await page.evaluate(()=>window.scrollY),0,'switching tab at the top does not scroll');await page.locator('[data-tab="form"]').click();assert.equal(await page.evaluate(()=>window.scrollY),0)}await select(page,'critique',1);await select(page,'abus_sexuel',1);await select(page,'abus_physique',1);const edges=await page.locator('[data-factor="abus_physique"]').evaluate(row=>['.carto-factor-label','.carto-choices','.carto-factor-links .carto-note-add'].map(selector=>Math.round(row.querySelector(selector).getBoundingClientRect().x)));assert.ok(Math.max(...edges)-Math.min(...edges)<2,'the question, its answers and the explanation button share one left edge: '+edges);assert.equal(await page.locator('.carto-filters').count(),0);assert.equal(await page.locator('.carto-domain-bar').count(),0);assert.equal(await page.locator('.carto-answer-help,.carto-home-intro,.carto-lead,.carto-reading-guide,.carto-coverage,.carto-mobile-bar').count(),0);if(width<901)await page.locator('[data-tab="results"]').click();assert.equal(await page.locator('.carto-summary-title').count(),0);assert.equal(await page.locator('[data-tab="results"]').innerText(),'Ce qui en ressort');assert.ok(await page.locator('.carto-card').count()>0);const counts=await page.locator('article.carto-card').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.associated)));assert.ok(Math.max(...counts)>1,'several experiences can be associated with one subject');const contextual=new Set(data.outcomes.filter(o=>o.contextual_only).map(o=>o.label));const titles=await page.locator('.carto-card-title').allInnerTexts();assert.ok(!titles.some(t=>contextual.has(t)),'contextual subjects are not displayed');const shown=await page.locator('article.carto-card[data-section="top"]').evaluateAll(nodes=>nodes.map(node=>node.dataset.outcome));const expected=await page.evaluate(()=>{const d=window.CartographieEnfance;return window.Cartographie.compute(d,{critique:1,abus_sexuel:1,abus_physique:1},{}).sections.top.map(r=>r.outcome.id)});assert.deepEqual(shown,expected,'the five first cards follow the shared ranking');assert.equal(await page.locator('.carto-rank-note').count(),1);assert.equal(await page.getByText('Repère de contexte').count(),0);assert.equal(await page.locator('.carto-tier-title').count(),0);assert.equal(await page.locator('details.carto-tier').count(),0);await page.locator('.carto-detail').first().click();assert.equal(await page.locator('[data-results] .carto-sources,[data-results] .carto-kind').count(),0);assert.ok(await page.locator('.carto-link-text').count()>0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:path.resolve(root,'../cartographie-review-'+width+'.png'),fullPage:true});assert.deepEqual(server.errors,[]);await context.close();
   });
   console.log(passed+' browser scenarios passed.');
  }finally{await browser.close()}

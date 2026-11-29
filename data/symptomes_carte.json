@@ -6890,7 +6890,7 @@
       "label": "Troubles dus à l'utilisation de cannabinoïdes de synthèse",
       "description": "Une consommation répétée de cannabinoïdes de synthèse devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6900,7 +6900,7 @@
       "label": "Troubles dus à la consommation d’opioïdes",
       "description": "Une consommation répétée d'opioïdes (héroïne, antidouleurs opioïdes…) devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6910,7 +6910,7 @@
       "label": "Troubles dus à la consommation de sédatifs, d’hypnotiques ou d’anxiolytiques",
       "description": "Une consommation répétée de calmants, somnifères ou anxiolytiques devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6920,7 +6920,7 @@
       "label": "Troubles dus à la consommation de cocaïne",
       "description": "Une consommation répétée de cocaïne ou de crack devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6930,7 +6930,7 @@
       "label": "Troubles dus à l'utilisation de stimulants, comprenant les amphétamines, la méthamphétamine ou la méthcathinone",
       "description": "Une consommation répétée d'amphétamines ou d'autres stimulants devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6940,7 +6940,7 @@
       "label": "Troubles dus à l'utilisation de cathinones de synthèse",
       "description": "Une consommation répétée de cathinones de synthèse (méphédrone, 3-MMC…) devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6950,7 +6950,7 @@
       "label": "Troubles dus à la consommation d’hallucinogènes",
       "description": "Une consommation répétée d'hallucinogènes (LSD, champignons…) devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6960,7 +6960,7 @@
       "label": "Troubles dus à l'utilisation de produits volatils inhalés",
       "description": "Une inhalation répétée de colles, solvants ou autres produits volatils devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6970,7 +6970,7 @@
       "label": "Troubles dus à la consommation de methylene-dioxymethamphetamine [MDMA] ou de drogues apparentées, y compris le methylene-dioxyamphetamine [MDA]",
       "description": "Une consommation répétée de MDMA, d'ecstasy ou de produits apparentés devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -6980,7 +6980,7 @@
       "label": "Troubles dus à l'utilisation de médicaments dissociatifs, notamment la kétamine ou la phencyclidine [PCP]",
       "description": "Une consommation répétée de kétamine ou d'autres produits dissociatifs devenue difficile à contrôler ou nuisible.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "clinical_group"
     },
     {
       "kind": "trouble",
@@ -7040,7 +7040,7 @@
       "label": "Affectivité négative dans un trouble de la personnalité ou une difficulté de la personnalité",
       "description": "Une tendance à ressentir souvent et fortement des émotions pénibles (anxiété, colère, honte…), avec une image de soi fragile.",
       "domain": "emotions",
-      "category": "diagnosis"
+      "category": "pattern_qualifier"
     },
     {
       "kind": "trouble",
@@ -7050,7 +7050,7 @@
       "label": "Détachement dans un trouble de la personnalité ou une difficulté de la personnalité",
       "description": "Une tendance à garder ses distances avec les autres et à montrer peu ses émotions, même avec ses proches.",
       "domain": "relations",
-      "category": "diagnosis"
+      "category": "pattern_qualifier"
     },
     {
       "kind": "trouble",
@@ -7060,7 +7060,7 @@
       "label": "Dissocialité dans un trouble de la personnalité ou une difficulté de la personnalité",
       "description": "Une tendance à faire passer ses besoins avant ceux des autres et à être peu touché par ce qu'ils ressentent.",
       "domain": "relations",
-      "category": "diagnosis"
+      "category": "pattern_qualifier"
     },
     {
       "kind": "trouble",
@@ -7070,7 +7070,7 @@
       "label": "Désinhibition dans un trouble de la personnalité ou une difficulté de la personnalité",
       "description": "Une tendance à agir sur le moment sans penser aux conséquences, à se laisser distraire et à mal tenir ses engagements.",
       "domain": "comportements",
-      "category": "diagnosis"
+      "category": "pattern_qualifier"
     },
     {
       "kind": "trouble",
@@ -7080,7 +7080,7 @@
       "label": "Anankastie dans un trouble de la personnalité ou une difficulté de la personnalité",
       "description": "Une tendance à viser une perfection rigide, à tout contrôler et à suivre des règles strictes, pour soi comme pour les autres.",
       "domain": "soi",
-      "category": "diagnosis"
+      "category": "pattern_qualifier"
     },
     {
       "kind": "trouble",

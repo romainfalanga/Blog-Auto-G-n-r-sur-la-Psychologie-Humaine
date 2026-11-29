@@ -51,8 +51,9 @@ export const parisDay=now=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Par
 export const dailyCap=env=>Math.max(0,Math.floor(Number(env?.DAILY_PROVIDER_TOKEN_CAP)||0));
 export async function reserveDaily(env,{tokens,now,conversation=false}){
  const cap=dailyCap(env);if(!cap)return true;
+ // With an explicit cap, a missing ledger cannot authorize a reservation.
  const ceiling=conversation?cap:Math.floor(cap*0.8),day=parisDay(now);
- const result=await tolerant(()=>env.DB.prepare('INSERT INTO provider_global_budget(day,reserved_tokens,calls) SELECT ?,?,1 WHERE ?<=? ON CONFLICT(day) DO UPDATE SET reserved_tokens=reserved_tokens+excluded.reserved_tokens,calls=calls+1 WHERE reserved_tokens+excluded.reserved_tokens<=?').bind(day,tokens,tokens,ceiling,ceiling).run(),{meta:{changes:1}});
+ const result=await tolerant(()=>env.DB.prepare('INSERT INTO provider_global_budget(day,reserved_tokens,calls) SELECT ?,?,1 WHERE ?<=? ON CONFLICT(day) DO UPDATE SET reserved_tokens=reserved_tokens+excluded.reserved_tokens,calls=calls+1 WHERE reserved_tokens+excluded.reserved_tokens<=?').bind(day,tokens,tokens,ceiling,ceiling).run(),{meta:{changes:0}});
  if(!result.meta.changes)await countMetric(env,now,'daily_cap_refused');
  return result.meta.changes>0;
 }
@@ -62,7 +63,7 @@ export async function releaseDaily(env,{tokens,now}){
 }
 export async function dailyCapReached(env,now,{conversation=true}={}){
  const cap=dailyCap(env);if(!cap)return false;
- const row=await tolerant(()=>env.DB.prepare('SELECT reserved_tokens FROM provider_global_budget WHERE day=?').bind(parisDay(now)).first(),null);
+ const row=await tolerant(()=>env.DB.prepare('SELECT reserved_tokens FROM provider_global_budget WHERE day=?').bind(parisDay(now)).first(),{reserved_tokens:cap});
  return Number(row?.reserved_tokens||0)>=(conversation?cap:Math.floor(cap*0.8));
 }
 export const DAILY_CAP_CODE='daily_cap';

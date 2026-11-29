@@ -24,6 +24,15 @@ jobs:
       - run: python scripts/build_cartographie.py --check
       - run: python scripts/build_symptomes_carte.py --check
       - run: python scripts/audit_cartographie.py --check
+      - name: Construire le site avec la version Hugo de Netlify
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('netlify.toml', 'rb'))['build']['environment']['HUGO_VERSION'])")
+          archive="hugo_${version}_linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location "https://github.com/gohugoio/hugo/releases/download/v${version}/${archive}" --output "$RUNNER_TEMP/$archive"
+          echo "559f1b849abad205b7447e326eee2122049a731f06386294f39cd08e8384bf79  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" hugo
+          "$RUNNER_TEMP/hugo" --minify
+          echo "HUGO_BIN=$RUNNER_TEMP/hugo" >> "$GITHUB_ENV"
       - run: node --test tests/*.test.cjs
       - run: npm --prefix journal test
       - run: python -m unittest discover -s journal/tests -p 'test_personal*.py'

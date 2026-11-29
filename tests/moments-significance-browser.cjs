@@ -40,7 +40,7 @@ function database(until){
    check(kind+' old moments show « À préciser » with two choices',await member.locator('.significance-choice').count()===3,await member.locator('.significance-choice').count());
    await shot('frise-a-preciser');
    // The form: a segmented choice without default, required at creation.
-   await press(member.locator('#events-editor summary'));await member.locator('[name=title]').fill('Naissance de ma fille');await member.locator('[name=description]').fill('Le jour où tout a changé.');await member.locator('[name=date_precision]').selectOption('year');await member.locator('[name=date_start]').fill('2021');
+   await press(member.locator('#events-editor summary'));await member.locator('[name=title]').fill('Naissance de ma fille');await member.locator('[name=description]').fill('Le jour où tout a changé.');await member.locator('[name=date_precision]').selectOption('year');await member.locator('#events-form fieldset.date-picker:visible select:visible').selectOption('2021');
    check(kind+' no default choice',await member.locator('#events-form [name=significance]:checked').count()===0);
    await member.locator('#events-form').getByRole('button',{name:'Enregistrer',exact:true}).click();await member.waitForTimeout(150);
    const invalid=await member.evaluate(()=>{const i=document.querySelector('#events-form [name=significance]');return i?{valid:i.validity.valid,message:i.validationMessage}:null});
@@ -124,6 +124,8 @@ function database(until){
   check('before 0027: no choice in the form',await member.locator('[name=significance]').count()===0);
   await member.locator('#events-form').getByRole('button',{name:'Enregistrer',exact:true}).click();await member.locator('#events-form').waitFor({state:'detached'});
   const listed=await api(member,'/api/life-events');check('before 0027: saved, no flag, no filter',listed.events.length===1&&listed.significance_ready===false&&await member.locator('.moment-filter,.significance-view').count()===0,listed);
+  const readiness=(await api(member,'/api/me')).companion_readiness;
+  check('before 0029: account counts work while missing symptoms keep Ambre unavailable',readiness.events.count===1&&!readiness.symptoms.persisted&&!readiness.symptoms.complete&&!readiness.complete,readiness);
   const ignored=await api(member,'/api/life-events','POST',{creation_id:'avant-ignore',title:'Ignoré',description:'Choix ignoré.',significance:'major',entry:'form'});check('before 0027: the field is ignored without error',ignored.status===201&&!('significance' in ignored.event),ignored);
   await member.screenshot({path:path.join(artifacts,'d1440-avant-migration.png'),fullPage:true});
   await member.context().close();before.raw.close();

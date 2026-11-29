@@ -18,7 +18,31 @@ test('historical declarations, with or without a note, never become current mani
 test('unknown, unanswered and explicit no remain separate from diagnostic exclusion',()=>{
  const ids=data.factors.slice(0,2).map(x=>x.id),result=buildClinicalAssessment(snapshot({[ids[0]]:0,[ids[1]]:'unknown'}));
  assert.ok(result.outcomes.some(o=>o.evidence.denied.length));assert.ok(result.outcomes.some(o=>o.evidence.unknown.some(e=>e.answer==='unknown')));assert.ok(result.outcomes.some(o=>o.evidence.unknown.some(e=>e.answer==='unanswered')));
+ for(const item of result.outcomes.flatMap(o=>o.evidence.unknown)){
+  if(item.answer==='unanswered'){assert.equal(item.provenance,'not_answered');assert.equal(item.source_ref,null);}
+  else {assert.equal(item.provenance,'user_answer');assert.equal(item.source_ref,`sections.symptoms[0].answers.${item.factor_id}`);}
+ }
  assert.ok(result.outcomes.every(o=>o.dimensions.exclusions==='unknown'));
+});
+
+test('recognition is dated separately from declarations and never creates a characteristic sign',()=>{
+ const id='icd_6a72',link=data.links.find(l=>l.outcome===id&&l.strength==='critere');
+ const s=snapshot({[link.factor]:1});s.sections.symptoms[0].feedback={[id]:'non',sym_6c43:'oui'};
+ const result=buildClinicalAssessment(s),rejected=result.outcomes.find(o=>o.outcome_id===id),recognized=result.outcomes.find(o=>o.outcome_id==='sym_6c43');
+ assert.equal(rejected.member_feedback,'non');assert.equal(rejected.member_feedback_ref,`sections.symptoms[0].feedback.${id}`);
+ assert.equal(rejected.hypothesis_state,'criterion_signals');assert.ok(rejected.evidence.current_window.some(e=>e.factor_id===link.factor));
+ assert.equal(recognized.member_feedback,'oui');assert.equal(recognized.hypothesis_state,'insufficient_information');
+ assert.ok(result.outcomes.filter(o=>o!==rejected&&o!==recognized).every(o=>!Object.hasOwn(o,'member_feedback')));
+});
+
+test('substance families and personality qualifiers agree with the pinned clinical catalogue',()=>{
+ const catalogue=JSON.parse(readFileSync(new URL('../../data/clinical_catalog.json',import.meta.url)));
+ const codes=new Map(catalogue.codes.map(c=>[c.code,c])),outcomes=new Map(buildClinicalAssessment(snapshot()).outcomes.map(o=>[o.outcome_id,o]));
+ const families=data.outcomes.filter(o=>codes.get(o.code)?.reason==='classe_substance');assert.equal(families.length,10);
+ for(const o of families){assert.equal(o.category,'clinical_group');assert.equal(outcomes.get(o.id).coverage_status,'aggregate_not_diagnosis');}
+ const qualifiers=data.outcomes.filter(o=>o.code?.startsWith('6D11.'));assert.equal(qualifiers.length,6);
+ for(const o of qualifiers){assert.equal(o.category,'pattern_qualifier');assert.equal(outcomes.get(o.id).coverage_status,'specifier_not_standalone');}
+ assert.equal(outcomes.get('icd_6c40_2').coverage_status,'clinical_reference_partial');
 });
 test('AI conversation, childhood, memory and reported diagnosis do not prove symptoms',()=>{
  const base=snapshot(),withAI=structuredClone(base);withAI.sections.childhood=[{answers:Object.fromEntries(data.factors.map(f=>[f.id,1]))}];withAI.sections.conversation=[{response:{companion_reply:'Diagnostic confirmé : schizophrénie'}}];withAI.sections.memory=[{summary:'TDAH confirmé'}];withAI.reported_diagnoses=[{label:'Autisme',verified:true}];
@@ -51,6 +75,6 @@ test('long notes stay complete in snapshot and assessment only contains bounded 
  const note='界🧠'.repeat(5000)+'TAIL', answers=Object.fromEntries(data.factors.map(f=>[f.id,'past'])), notes=Object.fromEntries(data.factors.map(f=>[f.id,note]));
  const s=snapshot(answers,notes),r=buildClinicalAssessment(s);
  assert.ok(new TextEncoder().encode(JSON.stringify(r)).length<800000);
- for (const o of r.outcomes) for(const e of o.evidence.historical){assert.ok(e.note_excerpt.length<=160);assert.equal(e.note_excerpted,true);assert.ok(e.note_ref.endsWith(e.factor_id));assert.ok(!('note' in e));}
+ for (const o of r.outcomes) for(const e of o.evidence.historical){assert.ok(Buffer.byteLength(e.note_excerpt)<=160);assert.ok(note.startsWith(e.note_excerpt));assert.equal(e.note_excerpted,true);assert.ok(e.note_ref.endsWith(e.factor_id));assert.ok(!('note' in e));}
  assert.ok(s.sections.symptoms[0].notes.factors[data.factors[0].id].endsWith('TAIL'));
 });
